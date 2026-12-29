@@ -105,9 +105,29 @@ while the game runs, except `KeepPipelines`, which is read at the start.
 
 ## Works with
 
-* **SCSKiller** (`d3d12.dll`): all main measurements were made with it present, and one stability session without it.
+* **SCSKiller** (`d3d12.dll`): yes, see below.
 * **Other mods that use `version.dll`:** not at the same time.
 * **Not tested:** AMD and Intel graphics cards, cards with little memory, Linux/Proton, co-op, HDR, frame generation.
+
+### Together with SCSKiller?
+
+You don't need SCSKiller for this fix, and you don't have to remove it either. They use different files and mostly solve different problems:
+
+| | SCSKiller | This fix |
+|---|---|---|
+| Shaders needed for the first time | compiles them before you play | does not help |
+| Shaders the game threw away and makes again | not tested | keeps them |
+| Area loading, fish, forests, autosaves, FPS | not tested | this is what it is for |
+
+* **New here?** Start with this fix alone.
+* **Already using SCSKiller?** Keep it. The main measurements above were made with it present, on both sides.
+* **Still a stall when something new appears?** SCSKiller may be worth a try. It is no guarantee: single stalls of up to 160 ms were seen in tests with it
+  present, probably because part of the wait is for Windows' own shader cache.
+* **8-12 GB of video memory?** Both can hold on to some, and this pair was only tested on a 32 GB card. This fix lets go by itself when less than 1 GB is free.
+  You can also set `KeepMemoryPools=0`, but `GpuBatching` then rests too, which costs some FPS.
+
+How much each of them brings on its own has not been compared; one stability session of 9 minutes ran fine without SCSKiller. If you
+measure it, please [share the numbers](../../issues/new/choose).
 
 ## Found a hitch?
 
