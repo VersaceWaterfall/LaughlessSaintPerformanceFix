@@ -117,14 +117,21 @@ You don't need SCSKiller for this fix, and you don't have to remove it either. T
 |---|---|---|
 | Shaders needed for the first time | compiles them before you play | does not help |
 | Shaders the game threw away and makes again | not tested | keeps them |
-| Area loading, fish, forests, autosaves, FPS | not tested | this is what it is for |
+| Area loading, fish, forests, autosaves, FPS | the stutters were there with it on, see below | this is what it is for |
 
 * **New here?** Start with this fix alone.
 * **Already using SCSKiller?** Keep it. The main measurements above were made with it present, on both sides.
 * **Still a stall when something new appears?** SCSKiller may be worth a try. It is no guarantee: single stalls of up to 160 ms were seen in tests with it
   present, probably because part of the wait is for Windows' own shader cache.
-* **8-12 GB of video memory?** Both can hold on to some, and this pair was only tested on a 32 GB card. This fix lets go by itself when less than 1 GB is free.
-  You can also set `KeepMemoryPools=0`, but `GpuBatching` then rests too, which costs some FPS.
+* **8-12 GB of video memory?** This fix keeps about 450 MB more of it and lets go by itself when less than 1 GB is free. You can also set
+  `KeepMemoryPools=0`, but `GpuBatching` then rests too, which costs some FPS. SCSKiller's traversal option should add little: in this game its blocks
+  were only used for transfers, which normally sit in RAM (at most about 0.8 GB). Only a 32 GB card was tested.
+
+**SCSKiller's traversal option (`traversal_suballocate=1`) does not compete with this fix.** It makes it cheaper for a game to get memory for graphics. This
+game already manages most of that itself, so the option has little to do here: in a 24-minute session without this fix it served 345 requests, none of them
+for textures or buffers in video memory. The big travel stutters are jobs for the processor (pathfinding tiles, fish, collision), which it does not touch. With the
+option on in every run, the longest frame of the stress test was 157 ms without this fix and 27 ms with it. Leaving it on did no harm that we saw; switching off
+only that option was not tested.
 
 How much each of them brings on its own has not been compared; one stability session of 9 minutes ran fine without SCSKiller. If you
 measure it, please [share the numbers](../../issues/new/choose).
