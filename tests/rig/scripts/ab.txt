@@ -1,0 +1,34 @@
+# Pattern for an A/B in one session: warm up once (assets, shaders), then A B B A. Replace the cvar lines by your own.
+menu
+res 2880x1620w
+load AutoSave2
+nosave
+calm
+wait 3
+go route
+fly 2500 route
+cvar s.LevelStreamingActorsUpdateTimeLimit=5
+go route
+wait 2
+begin A1
+fly 2500 route
+end
+cvar s.LevelStreamingActorsUpdateTimeLimit=2
+go route
+wait 2
+begin B1
+fly 2500 route
+end
+cvar s.LevelStreamingActorsUpdateTimeLimit=2
+go route
+wait 2
+begin B2
+fly 2500 route
+end
+cvar s.LevelStreamingActorsUpdateTimeLimit=5
+go route
+wait 2
+begin A2
+fly 2500 route
+end
+quit

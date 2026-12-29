@@ -1,0 +1,558 @@
+--- a/src/fix.h
++++ b/src/fix.h
+@@ -13,6 +13,7 @@
+     volatile LONG saveNameCache = 1;    // convert each engine name to text once per save
+     volatile LONG saveReserve = 1;      // size the output buffer up front
+     volatile LONG saveParallel = 1;     // write the records of a save on several threads (2 or more = that many helpers)
++    volatile LONG saveInBackground = 1; // autosaves: write the records right after the frame, not in it
+     volatile LONG holdAutosaves = 0;    // no automatic save while the player moves fast (changes when the game saves)
+     volatile LONG navmeshLinks = 1;     // link streamed navmesh tiles through lists of their border edges
+     volatile LONG navmeshSpread = 1;    // attach a streamed piece of navmesh over several frames
+--- a/src/dllmain.cpp
++++ b/src/dllmain.cpp
+@@ -57,6 +57,7 @@
+ struct Setting { const wchar_t* section; const wchar_t* name; volatile LONG* value; };
+ const Setting g_settings[] = {
+     {L"Fixes", L"SaveNameCache", &g_cfg.saveNameCache},   {L"Fixes", L"SaveReserve", &g_cfg.saveReserve},
++    {L"Fixes", L"SaveInBackground", &g_cfg.saveInBackground},
+     {L"Fixes", L"SaveParallel", &g_cfg.saveParallel},     {L"Fixes", L"NavmeshLinks", &g_cfg.navmeshLinks},
+     {L"Fixes", L"NavmeshSpread", &g_cfg.navmeshSpread},   {L"Fixes", L"SpreadFish", &g_cfg.spreadFish},
+     {L"Fixes", L"CollisionInSteps", &g_cfg.collisionInSteps}, {L"Fixes", L"KeepPipelines", &g_cfg.keepPipelines},
+--- a/src/LaughlessPerfFix.ini
++++ b/src/LaughlessPerfFix.ini
+@@ -35,6 +35,9 @@
+ SaveReserve=1
+ ; Write the world's 15,000+ records on several threads at once (one per processor core; 2 or more = that many helpers).
+ SaveParallel=1
++; Autosaves and quick saves: write those records right after the frame instead of in it. The file is written by the game itself, as
++; before, once they are complete (a few hundredths of a second later). Needs SaveParallel.
++SaveInBackground=1
+ 
+ [Optional]
+ ; Off because they change something. A few more frames for a slightly softer picture: upscaling and sun shadows at a lower inner
+--- a/src/save.h
++++ b/src/save.h
+@@ -71,6 +71,15 @@
+ 
+ // The parallel part.
+ bool InstallParallelSave();
++// The records of an autosave written after its frame (save_parallel.cpp). `size` = the last size of this kind of save.
++bool BeginLater(void* returnTo);  // before SaveGameToMemory: may this save be finished later?
++bool LaterReady();               // its records are prepared
++bool LaterSound(const Array* out);
++bool EndLater(Array* out, Array* stock, int32_t* size, double ms);  // starts it; false = `out` is complete already
++void CancelLater();
++bool LaterRunning();
++void FinishLater();              // waits until the records of the last save are written
++void NoteVerified(bool same);    // a save was compared in full
+ void BeginParallelSave();        // before SaveGameToMemory, on its thread
+ // A helper's own archive? Then its name memo; `raw` = write names the game's own way.
+ bool WorkerArchive(void* mem, Memo** memo, bool* raw);
+--- a/src/save_hooks.cpp
++++ b/src/save_hooks.cpp
+@@ -51,7 +51,7 @@
+ void* HookName(void* ar, uint64_t* name)
+ {
+     const LONG active = g_active;
+-    if (!active || !g_cfg.saveNameCache || g_broken || (At<uint8_t>(ar, kArFlags0) & (kLoading | kSaving)) != kSaving) return g_nameOrig(ar, name);
++    if ((!active && !LaterRunning()) || !g_cfg.saveNameCache || g_broken || (At<uint8_t>(ar, kArFlags0) & (kLoading | kSaving)) != kSaving) return g_nameOrig(ar, name);
+     void* mem = At<void*>(ar, kInnerArchive);
+     if (!mem || Vt(mem) != g_sites.writerVt) return g_nameOrig(ar, name);
+     Memo* memo = &g_memo; bool raw = false;
+@@ -114,6 +114,7 @@
+     const LONG tid = static_cast<LONG>(GetCurrentThreadId());
+     if (onlyCreate || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) return g_collectOrig(subsystem, onlyCreate);
+     const int64_t t0 = Now();
++    FinishLater();
+     g_memo.Reset();
+     g_checkNames = VerifyDue();
+     const bool ok = g_collectOrig(subsystem, onlyCreate);
+@@ -133,14 +134,32 @@
+     LastSize* last = SizeOf(At<void*>(saveGame, 0x10));  // UObject::ClassPrivate
+     g_memo.Reset();
+     BeginParallelSave();
+-    if (g_cfg.saveReserve && last && last->bytes > 65536 && last->bytes < 1 << 30 && !out->data && !out->num && !out->max)
++    const bool later = last && BeginLater(__builtin_return_address(0));
++    if (!later && g_cfg.saveReserve && last && last->bytes > 65536 && last->bytes < 1 << 30 && !out->data && !out->num && !out->max)
+         Reserve(out, last->bytes + last->bytes / 32);
+     bool ok = g_saveOrig(saveGame, out);
++    if (later && (!ok || g_broken || !LaterSound(out))) {
++        CancelLater();
++        Log("[save] made in the frame: its layout is not as expected");
++        if (ok && !g_broken) { out->num = 0; ok = g_saveOrig(saveGame, out); }
++    }
+     if (g_broken) { InterlockedExchange(&g_active, 0); out->num = 0; ok = g_saveOrig(saveGame, out); }  // a check failed: all of it the game's own way
+     const int64_t t1 = Now();
+     const ParallelStats& p = LastParallel();
+     const int64_t hits = g_memo.hits + p.hits, misses = g_memo.misses + p.misses;
+     InterlockedExchange(&g_active, 0);
++    if (later && ok && !g_broken) {
++        // The game's own way now, in the frame of the save; compared once the records are written.
++        Array stock = {};
++        if (LaterReady() && VerifyDue()) g_saveOrig(saveGame, &stock);
++        if (EndLater(out, &stock, &last->bytes, TicksToMs(t1 - t0))) {
++            InterlockedIncrement64(&g_stats.saves);
++            InterlockedExchangeAdd64(&g_stats.ticks, Now() - t0);
++            Log("[save] collected in %.1f ms (names: %lld reused)", g_collectMs, static_cast<long long>(g_collectHits));
++            g_collectMs = 0; g_collectHits = 0;
++            return true;
++        }
++    }
+     if (last) last->bytes = out->num;
+ 
+     const bool any = g_cfg.saveNameCache || g_cfg.saveReserve || p.threads;
+@@ -152,13 +171,10 @@
+         const bool ok2 = g_saveOrig(saveGame, &stock);
+         const double ms = TicksToMs(Now() - v0);
+         if (ok2 && stock.num == out->num && !memcmp(stock.data, out->data, static_cast<size_t>(stock.num))) {
+-            InterlockedIncrement64(&g_stats.verified);
+-            InterlockedIncrement(&g_verifiedOk);
+-            SaveVerifyCount();
++            NoteVerified(true);
+             snprintf(verify, sizeof verify, "; the game's own way: %.1f ms, bytes identical", ms);
+         } else {
+-            InterlockedIncrement64(&g_stats.mismatched);
+-            InterlockedExchange(&g_broken, 1);
++            NoteVerified(false);
+             if (ok2) { const Array t = *out; *out = stock; stock = t; }  // the game gets its own bytes
+             snprintf(verify, sizeof verify, "; DIFFERS from the game's own way: its bytes were kept, save fixes are now OFF");
+         }
+@@ -186,6 +202,14 @@
+     Log("[save] CHECK FAILED: %s differs from the game's own way. The game's own bytes are used, the save fixes are now OFF.", what);
+ }
+ 
++void NoteVerified(bool same)
++{
++    if (!same) { InterlockedIncrement64(&g_stats.mismatched); InterlockedExchange(&g_broken, 1); return; }
++    InterlockedIncrement64(&g_stats.verified);
++    InterlockedIncrement(&g_verifiedOk);
++    SaveVerifyCount();
++}
++
+ void SetVerifyState(const wchar_t* path)
+ {
+     lstrcpynW(g_verifyPath, path, MAX_PATH);
+--- a/src/save_parallel.cpp
++++ b/src/save_parallel.cpp
+@@ -10,6 +10,17 @@
+ // Checks: anything that is not exactly as expected (kind and state of the archives, an error flag) = the map is written again the
+ // game's own way. After every save two pieces, others each time, are made once more through the save's own archives, without the name
+ // memo, and compared; the first big saves are compared as a whole (VerifySaves).
++//
++// SaveInBackground: the game writes the file of an autosave or quick save on a background thread, but made its bytes on the game
++// thread before. Now the frame of the save only writes what comes before and after the records; the records are written right after
++// it by a few threads, and the game's own file writer waits for them before it starts. It then does everything as always: temporary
++// file, reading it back, backup, putting it in place, telling the game. The game gets a short stand-in for the bytes meanwhile; it
++// only looks at whether there are any.
++//
++// The records must stay as they were in that frame. They are not live data: they are what the game collected from the actors, and
++// change only through a few functions (add, remove, clear, and the look-ups, one of whose callers moves a record's position). All of
++// them, and the next save, first wait until the records are written: a few frames at most, and never longer than the save took before.
++// A save for a level change or by hand is written by the game itself inside the frame, so it is still made there.
+ #include "save.h"
+ #include <stdio.h>
+ 
+@@ -33,7 +44,7 @@
+ constexpr int kState = 0x28, kStateLen = 0x30;       // the plain part of FArchiveState: flags, limits, versions
+ constexpr int kGuard = 0x2C;                         // bit 0: cleared while a map is written, by the game's own code too
+ constexpr uint64_t kOverridable = 0x0200000000000000;
+-constexpr int kMinPairs = 2000, kPairs = 64, kMaxHelpers = 15;
++constexpr int kMinPairs = 2000, kPairs = 64, kMaxHelpers = 15, kLaterHelpers = 3;
+ 
+ MapFn g_mapOrig;
+ CtorFn g_archiveCtor, g_archiveDtor, g_proxyDtor, g_fastDtor;
+@@ -56,6 +67,21 @@
+ };
+ Worker g_worker[kMaxHelpers + 1];  // 0 = the game thread
+ 
++// A save whose records are written after its frame.
++struct Later {
++    volatile LONG running;      // from the end of the save's frame until `full` is complete
++    volatile LONG taken;        // `full` belongs to a save the game has not written yet
++    bool wanted, ready;         // the save being made: may it be done later; are its records prepared
++    HANDLE go, done;
++    Array head, full, stock;    // what the game wrote in the frame; the complete save; the game's own way (VerifySaves)
++    int32_t mapAt, cut;         // in `head`: start of the map, end of its start (= where the records belong)
++    Array check[2]; int chunk[2];
++    uint8_t mem[0xA0], proxy[0xA0], fast[0xA0];  // the state of the save's own archives
++    alignas(8) uint8_t map[0x50];  // the map itself (its entries stay where they are)
++    const void* defaults; int seats;
++    int32_t* size; double frameMs;
++} g_later;
++
+ struct Job {
+     void *prop, *slot, *mainMem, *mainProxy, *mainFast;
+     uint8_t* data; int32_t stride, valueOffset;
+@@ -204,6 +230,7 @@
+     Worker& w = *static_cast<Worker*>(arg);
+     for (;;) {
+         WaitForSingleObject(g_wake, INFINITE);
++        SetThreadPriority(GetCurrentThread(), g_later.running ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_ABOVE_NORMAL);
+         LONG s = g_seats;
+         while (s & 0xFFFF) {
+             const LONG was = InterlockedCompareExchange(&g_seats, s - 1 + 0x10000, s);
+@@ -227,7 +254,6 @@
+     while (g_helpers < n) {
+         HANDLE t = CreateThread(nullptr, 2 << 20, Helper, &g_worker[g_helpers + 1], STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+         if (!t) break;
+-        SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
+         if (name) name(t, L"LPF save helper");
+         CloseHandle(t);
+         ++g_helpers;
+@@ -235,38 +261,174 @@
+     return g_helpers > 0;
+ }
+ 
+-// Two pieces once more, on this thread, through the save's own archives (writing into a spare array meanwhile) and with every
+-// name converted the game's own way: what the game would have written there.
++// Two pieces on this thread, through the save's own archives (writing into a spare array meanwhile) and with every name converted
++// the game's own way: what the game would have written there.
+ void* volatile g_rawMem = nullptr;
+-bool SpotCheck()
++bool RawPieces(Array* into, int* chunk)
+ {
+     static int turn = 0;
+     Job& j = g_job;
+-    Piece* p = TakePiece();
+-    if (!p) return true;
+     uint8_t before[8]; memcpy(before, static_cast<uint8_t*>(j.mainMem) + kState, 8);
++    Array* const out = At<Array*>(j.mainMem, kMemArray);
+     const int64_t offset = At<int64_t>(j.mainMem, kMemOffset);
+     const uint8_t guard = At<uint8_t>(j.mainFast, kGuard);
+     At<uint8_t>(j.mainFast, kGuard) = guard & 0xFE;
+     g_rawMem = j.mainMem;
+     PropScope map = {j.mainFast, j.prop};
+     g_push(&map);
+-    bool same = true;
+-    for (int k = 0; k < 2 && same; ++k) {
++    for (int k = 0; k < 2; ++k) {
+         turn = (turn + 37) % j.chunks;  // 37: neighbours in time are far apart in the save
+-        const int c = k ? turn : j.chunks - 1 - turn;
+-        WriteChunk(j.mainMem, j.mainFast, j.slot, c, &p->bytes);
+-        same = p->bytes.num == j.at[c + 1] - j.at[c] && !memcmp(p->bytes.data, j.out->data + j.at[c], static_cast<size_t>(p->bytes.num));
++        chunk[k] = k ? turn : j.chunks - 1 - turn;
++        WriteChunk(j.mainMem, j.mainFast, j.slot, chunk[k], &into[k]);
+     }
+     g_pop(&map);
+     g_rawMem = nullptr;
+     At<uint8_t>(j.mainFast, kGuard) = guard;
+-    At<Array*>(j.mainMem, kMemArray) = j.out; At<int64_t>(j.mainMem, kMemOffset) = offset;
+-    same = same && !memcmp(before, static_cast<uint8_t*>(j.mainMem) + kState, 8);
+-    p->next = j.spare; j.spare = p;
+-    return same;
++    At<Array*>(j.mainMem, kMemArray) = out; At<int64_t>(j.mainMem, kMemOffset) = offset;
++    return !memcmp(before, static_cast<uint8_t*>(j.mainMem) + kState, 8);
++}
++bool SamePieces(const Array* raw, const int* chunk, const uint8_t* save)
++{
++    for (int k = 0; k < 2; ++k) {
++        const int32_t at = g_job.at[chunk[k]], len = g_job.at[chunk[k] + 1] - at;
++        if (raw[k].num != len || memcmp(raw[k].data, save + at, static_cast<size_t>(len))) return false;
++    }
++    return true;
+ }
+ 
++// The records of g_job into j.out, by this thread and `seats` helpers. False: nothing usable was written.
++bool WriteRecords(int seats)
++{
++    Job& j = g_job;
++    j.next = 0; j.failed = 0; j.hits = 0; j.misses = 0; j.placed = 0; j.copying = 0;
++    j.total = j.out->num;
++    memset(j.ready, 0, static_cast<size_t>(j.chunks) * 8);
++    MemoryBarrier();
++    InterlockedExchange(&g_seats, seats);
++    ReleaseSemaphore(g_wake, seats, nullptr);
++    Work(g_worker[0]);
++    // Nobody new; wait for those at work. A helper that has not woken up yet finds no seat and sleeps on.
++    InterlockedAnd(&g_seats, static_cast<LONG>(0xFFFF0000));
++    for (int spin = 0; g_seats; ++spin) if (spin < 2000) YieldProcessor(); else SwitchToThread();
++    // Pieces left over after a failure go back to the spare ones.
++    for (int c = 0; c < j.chunks; ++c) if (j.ready[c]) { j.ready[c]->next = j.spare; j.spare = j.ready[c]; j.ready[c] = nullptr; }
++    // A few buffers are kept for the next save. (If Windows takes the processor from a thread, the pieces behind its one pile up.)
++    int kept = 0;
++    for (Piece** link = &j.spare; *link;) {
++        Piece* p = *link;
++        if (++kept <= 3 * (seats + 1)) { link = &p->next; continue; }
++        *link = p->next;
++        if (p->bytes.data) reinterpret_cast<FreeFn>(g_sites.free)(p->bytes.data);
++        free(p);
++    }
++    if (j.failed || j.placed != j.chunks) return false;
++    j.at[j.chunks] = static_cast<int32_t>(j.total);
++    j.out->num = static_cast<int32_t>(j.total);
++    g_last.threads = seats + 1; g_last.chunks = j.chunks;
++    g_last.hits = j.hits; g_last.misses = j.misses;
++    g_last.pieces = kept;
++    return true;
++}
++
++// ---- the background part ----
++void Room(Array* a, int32_t bytes)  // for `bytes` more, from the game's allocator
++{
++    if (bytes <= a->max - a->num) return;
++    const int32_t n = a->num;
++    reinterpret_cast<GrowFn>(g_sites.grow)(1, 1, bytes, a, &a->num, &a->max);
++    a->num = n;
++}
++void Append(Array* a, const uint8_t* bytes, int32_t n) { if (n <= 0) return; Room(a, n); memcpy(a->data + a->num, bytes, static_cast<size_t>(n)); a->num += n; }
++void Drop(Array* a) { if (a->data) reinterpret_cast<FreeFn>(g_sites.free)(a->data); *a = Array(); }
++
++// The whole map by the game's own code on this thread, names included.
++void WriteRaw(Array* out)
++{
++    Worker& w = g_worker[0];
++    Later& l = g_later;
++    Open(w);
++    At<uint8_t>(w.fast, kGuard) = At<uint8_t>(l.fast, kGuard);
++    At<Array*>(w.mem, kMemArray) = out;
++    At<int64_t>(w.mem, kMemOffset) = out->num;
++    g_rawMem = w.mem;
++    g_mapOrig(g_job.prop, w.slot, l.map, l.defaults);
++    g_rawMem = nullptr;
++    Close(w);
++}
++
++DWORD WINAPI Background(void*)
++{
++    Later& l = g_later;
++    for (;;) {
++        WaitForSingleObject(l.go, INFINITE);
++        const int64_t t0 = Now();
++        Array& full = l.full;
++        const int32_t tail = l.head.num - l.cut, guess = *l.size > 65536 ? *l.size + *l.size / 32 : 0;
++        Room(&full, guess > l.head.num ? guess : l.head.num);
++        Append(&full, l.head.data, l.cut);
++        g_job.out = &full;
++        bool ok = WriteRecords(l.seats);
++        if (ok && !SamePieces(l.check, l.chunk, full.data)) { NoteMismatch("a piece of the save written in the background"); ok = false; }
++        if (!ok) {
++            Log("[save] the records were written the game's own way (%s)", g_why);
++            full.num = l.mapAt;
++            WriteRaw(&full);
++        }
++        At<int32_t>(full.data, l.mapAt - 5) = full.num - l.mapAt;  // the property's length
++        Append(&full, l.head.data + l.cut, tail);
++        char verify[96] = "";
++        if (l.stock.data) {
++            const bool same = l.stock.num == full.num && !memcmp(l.stock.data, full.data, static_cast<size_t>(full.num));
++            if (!same) { const Array t = full; full = l.stock; l.stock = t; }  // the game gets its own bytes
++            NoteVerified(same);
++            snprintf(verify, sizeof verify, same ? "; bytes identical to the game's own way" : "; DIFFERS from the game's own way: its bytes were kept, save fixes are now OFF");
++        }
++        Drop(&l.head); Drop(&l.stock);
++        *l.size = full.num;
++        Log("[save] %.1f MB: %.1f ms in the frame, records %.1f ms later by %d threads (names: %lld reused, %lld converted)%s", full.num / 1e6, l.frameMs,
++            TicksToMs(Now() - t0), l.seats + 1, static_cast<long long>(g_last.hits), static_cast<long long>(g_last.misses), verify);
++        InterlockedExchange(&l.running, 0);
++        SetEvent(l.done);
++    }
++}
++void WaitLater() { if (g_later.running) WaitForSingleObject(g_later.done, INFINITE); }
++
++// What the game holds instead of the bytes until its writer starts.
++const char kStandIn[32] = "LPF: records follow separately";
++bool IsStandIn(const Array* a) { return a->num == static_cast<int32_t>(sizeof kStandIn) && !memcmp(a->data, kStandIn, sizeof kStandIn); }
++
++uint8_t* g_asyncReturn;  // where the game goes on after making the bytes of a save that a thread will write
++
++// The game's file writer, on its background thread: {slot, path, bytes (+20), ...}.
++using WriterFn = void* (*)(void* result, void* save);
++WriterFn g_writerOrig;
++void* HookWriter(void* result, void* save)
++{
++    Array* bytes = &At<Array>(save, 0x20);
++    if (g_later.taken && IsStandIn(bytes)) {
++        WaitLater();
++        Drop(bytes);
++        *bytes = g_later.full; g_later.full = Array();
++        InterlockedExchange(&g_later.taken, 0);
++    }
++    return g_writerOrig(result, save);
++}
++// The game hands the bytes to its writer. If it refuses, nobody will ask for them.
++using HandFn = bool (*)(void*, void*, uint32_t, Array*, void*, void*, void*, void*);
++HandFn g_handOrig;
++bool HookHand(void* subsystem, void* slot, uint32_t index, Array* bytes, void* a, void* b, void* c, void* d)
++{
++    const bool standIn = g_later.taken && IsStandIn(bytes);
++    const bool ok = g_handOrig(subsystem, slot, index, bytes, a, b, c, d);
++    if (!ok && standIn) { WaitLater(); Drop(&g_later.full); InterlockedExchange(&g_later.taken, 0); }
++    return ok;
++}
++
++// Everything that may change a record, or hand out one to be changed, waits for the records to be written.
++using AnyFn = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
++AnyFn g_guarded[6];
++template <int N> uintptr_t Guard(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) { WaitLater(); return g_guarded[N](a, b, c, d); }
++
+ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* fast, void* proxy, void* mem, int count)
+ {
+     // The valid entries, in the map's order.
+@@ -306,37 +468,27 @@
+     j.prop = prop; j.slot = slot; j.mainMem = mem; j.mainProxy = proxy; j.mainFast = fast;
+     j.data = At<uint8_t*>(map, 0); j.stride = At<int32_t>(prop, kStride); j.valueOffset = At<int32_t>(prop, kValueOffset);
+     j.index = index; j.count = count; j.chunks = (count + kPairs - 1) / kPairs;
+-    j.out = out; j.next = 0; j.failed = 0; j.hits = 0; j.misses = 0;
+-    j.placed = 0; j.total = out->num; j.copying = 0; j.ready = ready; j.at = at;
+-    memset(ready, 0, static_cast<size_t>(j.chunks) * 8);
+-    MemoryBarrier();
++    j.out = out; j.ready = ready; j.at = at;
+     const int seats = helpers < g_helpers ? helpers : g_helpers;
+-    InterlockedExchange(&g_seats, seats);
+-    ReleaseSemaphore(g_wake, seats, nullptr);
+-    Work(g_worker[0]);
+-    // Nobody new; wait for those at work. A helper that has not woken up yet finds no seat and sleeps on.
+-    InterlockedAnd(&g_seats, static_cast<LONG>(0xFFFF0000));
+-    for (int spin = 0; g_seats; ++spin) if (spin < 2000) YieldProcessor(); else SwitchToThread();
+-    // Pieces left over after a failure go back to the spare ones.
+-    for (int c = 0; c < j.chunks; ++c) if (ready[c]) { ready[c]->next = j.spare; j.spare = ready[c]; ready[c] = nullptr; }
+-    // A few buffers are kept for the next save. (If Windows takes the processor from a thread, the pieces behind its one pile up.)
+-    int kept = 0;
+-    for (Piece** link = &j.spare; *link;) {
+-        Piece* p = *link;
+-        if (++kept <= 3 * (seats + 1)) { link = &p->next; continue; }
+-        *link = p->next;
+-        if (p->bytes.data) reinterpret_cast<FreeFn>(g_sites.free)(p->bytes.data);
+-        free(p);
++
++    Later& l = g_later;
++    if (l.wanted) {
++        // Only prepared here; EndLater starts it. The archives must be right now, as they are gone later.
++        if (!RawPieces(l.check, l.chunk)) return undo();
++        memcpy(l.mem, mem, sizeof l.mem); memcpy(l.proxy, proxy, sizeof l.proxy); memcpy(l.fast, fast, sizeof l.fast);
++        j.mainMem = l.mem; j.mainProxy = l.proxy; j.mainFast = l.fast;
++        const bool same = Open(g_worker[0]);
++        if (!Close(g_worker[0]) || !same) return undo();
++        memcpy(l.map, map, sizeof l.map); l.defaults = defaults; l.mapAt = before; l.cut = out->num;
++        l.seats = seats < kLaterHelpers ? seats : kLaterHelpers;
++        l.ready = true;
++        return true;
+     }
+-    if (j.failed || j.placed != j.chunks) return undo();
+-    at[j.chunks] = static_cast<int32_t>(j.total);
+-    out->num = static_cast<int32_t>(j.total);
++    if (!WriteRecords(seats)) return undo();
+     At<int64_t>(mem, kMemOffset) = j.total;
+-    g_last.threads = seats + 1; g_last.chunks = j.chunks;
+-    g_last.hits = j.hits; g_last.misses = j.misses;
+-    g_last.pieces = kept;
+     const int64_t t = Now();
+-    if (!SpotCheck()) { g_why = "a check failed"; NoteMismatch("a piece of the save written in parallel"); g_last.threads = 0; return undo(); }
++    static Array raw[2]; int chunk[2];
++    if (!RawPieces(raw, chunk) || !SamePieces(raw, chunk, out->data)) { g_why = "a check failed"; NoteMismatch("a piece of the save written in parallel"); g_last.threads = 0; return undo(); }
+     g_last.checkMs = TicksToMs(Now() - t);
+     return true;
+ }
+@@ -355,12 +507,13 @@
+     const bool ours = out && count >= kMinPairs && !(At<uint8_t>(prop, kMapFlags) & 1) && !(At<uint64_t>(prop, kPropFlags) & kOverridable) &&
+                       (!defaults || At<int32_t>(const_cast<void*>(defaults), 8) == At<int32_t>(const_cast<void*>(defaults), 0x34)) &&
+                       (At<uint8_t>(fast, kArFlags0) & (kLoading | kSaving)) == kSaving && At<int64_t>(mem, kMemOffset) == out->num;
++    if (ours) WaitLater();  // the one before still uses g_job
+     const int64_t t = Now();
+     g_busy = ours;
+     const bool done = ours && WriteMap(prop, slot, map, defaults, fast, proxy, mem, count);
+     g_busy = false;
+     if (done) { g_last.ms = TicksToMs(Now() - t); return; }
+-    if (ours && !g_last.threads) Log("[save] the records were written the game's own way (%s)", g_why);
++    if (ours) Log("[save] the records were written the game's own way (%s)", g_why);
+     g_mapOrig(prop, slot, value, defaults);
+ }
+ }  // namespace
+@@ -368,6 +521,42 @@
+ void BeginParallelSave() { g_last = ParallelStats(); }
+ const ParallelStats& LastParallel() { return g_last; }
+ 
++bool LaterRunning() { return g_later.running; }
++void FinishLater() { WaitLater(); }
++bool BeginLater(void* returnTo)
++{
++    Later& l = g_later;
++    l.ready = false;
++    l.wanted = g_writerOrig && g_cfg.saveInBackground && g_cfg.saveParallel && returnTo == g_asyncReturn && !l.taken;
++    if (l.wanted) WaitLater();
++    return l.wanted;
++}
++bool EndLater(Array* out, Array* stock, int32_t* size, double ms)
++{
++    Later& l = g_later;
++    l.wanted = false;
++    if (!l.ready) return false;  // the records were not prepared: `out` is complete
++    l.ready = false;
++    l.head = *out; l.stock = *stock; l.size = size; l.frameMs = ms;
++    *out = Array(); *stock = Array();
++    Append(out, reinterpret_cast<const uint8_t*>(kStandIn), sizeof kStandIn);
++    l.full.num = 0;
++    ResetEvent(l.done);
++    InterlockedExchange(&l.taken, 1);
++    InterlockedExchange(&l.running, 1);
++    SetEvent(l.go);
++    return true;
++}
++// Is the length of the map where it is expected (4 bytes, then the flags; bits 0-2 would put more in between)? The game wrote 8: the
++// start of the map without records.
++bool LaterSound(const Array* out)
++{
++    const Later& l = g_later;
++    return !l.ready || (l.mapAt > 64 && At<int32_t>(out->data, l.mapAt - 5) == 8 && !(out->data[l.mapAt - 1] & 7));
++}
++bool LaterReady() { return g_later.ready; }
++void CancelLater() { g_later.wanted = g_later.ready = false; }
++
+ bool WorkerArchive(void* mem, Memo** memo, bool* raw)
+ {
+     if (mem == g_rawMem) { *raw = true; return true; }
+@@ -378,6 +567,46 @@
+     return true;
+ }
+ 
++bool InstallBackgroundSave()
++{
++    // Autosaves and quick saves: SaveGameToMemory(subsystem+130, &bytes) ... hand over (subsystem, slot, index, &bytes, ...)
++    uint8_t* make = FindCode("save: bytes", 0x5A3B165, "48 8B 8F 30 01 00 00 48 8D 55 20 E8 ?? ?? ?? ?? 44 0F B6 E8 E9");
++    uint8_t* hand = FindCode("save: hand over", 0x5A3B653, "4C 8D 4D 20 48 89 44 24 30 49 8B D7 48 8D 44 24 78 48 8B CF 48 89 44 24 28 48 8D 45 10 48 89 44 24 20 E8 ?? ?? ?? ?? "
++        "48 8B 4D B0 84 C0");
++    // ... which only asks whether there are bytes and moves them into the writer's data (+20)
++    uint8_t* any = FindCode("save: any bytes", 0x5A29C14, "83 7B 08 00 0F 84 ?? ?? ?? ?? 48 83 BF 30 01 00 00 00");
++    uint8_t* move = FindCode("save: move bytes", 0x5A29DEE, "48 8B 03 4C 89 2B 48 89 44 24 60 8B 43 08 89 44 24 68 8B 43 0C 89 44 24 6C 4C 89 6B 08");
++    uint8_t* writer = FindCode("save: writer", 0x5A24800, "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC 00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 1F "
++        "45 33 F6 48 89 55 BF 44 88 31");
++    uint8_t* bytes = FindCode("save: writer's bytes", 0x5A24971, "4D 8D 67 20 48 89 9C 24 50 01 00 00 45 39 74 24 08 75 3A");
++    // The records: add (stride 100h, free list +30/+34), remove, clear, three look-ups.
++    static const struct { const char* name; uint32_t rva; const char* code; AnyFn hook; } guards[] = {
++        {"records: add", 0x59E4510, "48 89 5C 24 10 4C 89 4C 24 20 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B F9 4D 8B E8 8B 49 34 4C 8B F2 BD 01 00 00 00", &Guard<0>},
++        {"records: remove", 0x5A35BA0, "40 56 57 41 56 48 83 EC 20 8B 41 08 4C 8B F2 48 8B F1 3B 41 34 0F 84", &Guard<1>},
++        {"records: clear", 0x5A04AA0, "48 89 5C 24 18 48 89 6C 24 20 56 48 83 EC 20 42 8D 2C 02 8B DA 48 8B F1 3B D5 7D 66 48 89 7C 24 30 BF 01 00 00 00", &Guard<2>},
++        {"records: find (1)", 0x59E54F0, "48 89 5C 24 08 48 89 7C 24 10 8B 41 08 4C 8B D1 3B 41 34 74 78 4C 8B 49 40 48 8D 41 38 8B 49 48 4D 85 C9 4C 0F 44 C8 FF C9", &Guard<3>},
++        {"records: find (2)", 0x5D12ED0, "48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 48 8B CF BA 10 00 00 00 E8 ?? ?? ?? ?? 44 8B 43 08 44 3B 43 34 74 74 4C 8B 43 40", &Guard<4>},
++        {"records: find (3)", 0x61A1510, "48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 48 8B CF BA 10 00 00 00 E8 ?? ?? ?? ?? 44 8B 43 08 44 3B 43 34 74 74 4C 8B 4B 40", &Guard<5>},
++    };
++    uint8_t* at[6];
++    bool all = make && hand && any && move && writer && bytes;
++    for (int i = 0; i < 6; ++i) all = (at[i] = FindCode(guards[i].name, guards[i].rva, guards[i].code)) && all;
++    if (!all || Rip(make + 11, 1, 5) != g_sites.saveToMemory) return false;
++    Later& l = g_later;
++    l.go = CreateEventW(nullptr, FALSE, FALSE, nullptr); l.done = CreateEventW(nullptr, TRUE, TRUE, nullptr);
++    if (!l.go || !l.done) return false;
++    // The guards first: without all of them nothing is ever left for later.
++    for (int i = 0; i < 6; ++i) if (!(g_guarded[i] = reinterpret_cast<AnyFn>(Detour(at[i], 5, reinterpret_cast<void*>(guards[i].hook))))) return false;
++    g_handOrig = reinterpret_cast<HandFn>(Rip(hand + 34, 1, 5));
++    if (!RedirectCall(hand + 34, reinterpret_cast<void*>(&HookHand))) return false;
++    g_asyncReturn = make + 16;
++    HANDLE t = CreateThread(nullptr, 2 << 20, Background, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
++    if (!t) return false;
++    CloseHandle(t);
++    g_writerOrig = reinterpret_cast<WriterFn>(Detour(writer, 6, reinterpret_cast<void*>(&HookWriter)));
++    return g_writerOrig != nullptr;
++}
++
+ bool InstallParallelSave()
+ {
+     // FMapProperty::SerializeItem: starts with mov [rsp+10h],rdx (5 bytes); archive = [[slot]+8]; the overridable flag; the guard bit.
+@@ -429,6 +658,7 @@
+     if (reinterpret_cast<void**>(Rip(make + 5, 3, 7)) != g_sites.writerVt || Rip(loop + 0x5A, 1, 5) != push) { Log("[save] parallel: the code is not as expected"); return false; }
+     InitializeSRWLock(&g_job.lock);
+     g_mapOrig = reinterpret_cast<MapFn>(Detour(map, 5, reinterpret_cast<void*>(&HookMap)));
++    if (g_mapOrig && !InstallBackgroundSave()) Log("[save] SaveInBackground is not available");
+     return g_mapOrig != nullptr;
+ }
+ }  // namespace lpf

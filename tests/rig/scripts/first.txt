@@ -1,0 +1,11 @@
+menu
+load AutoSave2
+dump cvars world
+dump objects world
+dump sdk world
+wait 5
+go route
+begin fly
+fly 850 route
+end
+quit

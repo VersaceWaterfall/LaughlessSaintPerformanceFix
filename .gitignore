@@ -1,0 +1,20 @@
+# built files (the release zip has them) and test results
+/dist/
+/bench/
+/runs/
+/tests/*.exe
+/tests/*.pdb
+/tests/rig/out/
+zigcache/
+.zig-cache/
+__pycache__/
+# never commit game files, saves or symbol lists made from the game's exe
+*.sav
+*.marks
+*.exe
+*.dll
+*.dmp
+*.utoc
+*.ucas
+*.pak
+symbols.tsv

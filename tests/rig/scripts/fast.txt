@@ -1,0 +1,14 @@
+# The route at 2500 uu/s (24 s): streaming stress, clean timing.
+menu
+res 2880x1620w
+load AutoSave2
+nosave
+calm
+wait 3
+go route
+window
+wait 2
+begin fast
+fly 2500 route
+end
+quit

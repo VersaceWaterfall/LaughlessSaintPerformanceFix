@@ -1,0 +1,13 @@
+# Long way across the map at 5000 uu/s (about 90 s): crosses many streaming cells and several towns. Harder than any mount.
+menu
+load AutoSave2
+nosave
+calm
+wait 3
+go 114565,92443,5122 107000,180000,5250
+window
+wait 2
+begin tour
+fly 5000 107000,180000,5250 82589,-33016,4594 -26671,46253,4788
+end
+quit

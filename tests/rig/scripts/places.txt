@@ -1,0 +1,29 @@
+# Known places, 12 s each: where is it busy?
+menu
+res 2880x1620w
+load AutoSave2
+nosave
+calm
+wait 3
+window
+go 114783,98346,4858
+wait 4
+begin save
+still 12
+end
+go 107000,180000,5250
+wait 4
+begin p107_180
+still 12
+end
+go 82589,-33016,4594
+wait 4
+begin p82_m33
+still 12
+end
+go -26671,46253,4788
+wait 4
+begin pm26_46
+still 12
+end
+quit

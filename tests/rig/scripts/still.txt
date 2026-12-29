@@ -1,0 +1,18 @@
+# Average FPS in one busy place, the village (GPU-bound): night as saved, then day.
+menu
+load AutoSave2
+nosave
+calm
+wait 3
+go 107000,180000,5250
+window
+wait 5
+begin village_night
+still 15
+end
+time 1200
+wait 8
+begin village_day
+still 15
+end
+quit

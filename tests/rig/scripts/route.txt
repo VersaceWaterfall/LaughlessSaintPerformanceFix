@@ -1,0 +1,13 @@
+# A real route, recorded from play on a mount (850 uu/s, about 72 s): clean timing.
+menu
+load AutoSave2
+nosave
+calm
+wait 3
+go route
+window
+wait 2
+begin route
+fly 850 route
+end
+quit
