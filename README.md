@@ -23,12 +23,12 @@ order off, on, on, off. No other mod was loaded.
 
 | | The game as it is | With the fix | |
 |---|---|---|---|
-| **Average FPS** | 162 | **192** | +18 % |
-| **1 % low FPS** | 60 | **108** | +79 % |
-| **Stutters** (frames of 33.3 ms or more) | 25 and 20 | **3 and 4** | -84 % |
+| **Average FPS** | 162 | **192** | +18&nbsp;% |
+| **1 % low FPS** | 60 | **108** | +79&nbsp;% |
+| **Stutters** (frames of 33.3 ms or more) | 25 and 20 | **3 and 4** | -84&nbsp;% |
 | Frames of more than 100 ms | 9 and 7 | **0 and 0** | |
 | Longest frame | 204 and 188 ms | **71 and 65 ms** | |
-| Frames over 16.7 ms (below 60 fps) | 179 and 199 | **7 and 8** | -96 % |
+| Frames over 16.7 ms (below 60 fps) | 179 and 199 | **7 and 8** | -96&nbsp;% |
 
 ![Frame times of the ride, the game as it is above and with the fix below. The game as it is has many spikes of 50 to 190 ms, with the fix the highest is 65 ms.](docs/img/ride.png)
 
