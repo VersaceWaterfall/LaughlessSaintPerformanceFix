@@ -10,10 +10,21 @@
 // Checks: anything that is not exactly as expected (kind and state of the archives, an error flag) = the map is written again the
 // game's own way. After every save two pieces, others each time, are made once more through the save's own archives, without the name
 // memo, and compared; the first big saves are compared as a whole (VerifySaves).
+//
+// SaveReuse: between two saves nearly all records stay as they are (15,229 of 15,250 between two saves of a real game). The bytes
+// the game's code made of each record are kept, and with them what they were made from. At the next save a record whose content
+// compares equal, byte for byte, gets its kept bytes; only the others go through the game's code again. See save_reuse.h for the
+// comparison. Here: the game's own description of the record must be the one the comparison knows (CheckLayout), the archives
+// must be in the state they were in when the bytes were made, the save must run on the game thread, and in every 64 records one
+// that compared equal is written by the game's code all the same and must give the kept bytes.
 #include "save.h"
+#include "save_reuse.h"
 #include <stdio.h>
 
 namespace lpf {
+#ifdef LPF_SELFTEST
+void (*g_helperInit)() = nullptr;  // tests/selftest.cpp: a helper thread gets the game's thread-local block
+#endif
 #ifdef LPF_BENCH
 volatile LONG g_testFault = 0;  // tests/ingame_bench.cpp: 1 = a wrong byte in every piece, 2 = in one piece, 3 = an archive error
 #endif
@@ -34,6 +45,10 @@ constexpr int kState = 0x28, kStateLen = 0x30;       // the plain part of FArchi
 constexpr int kGuard = 0x2C;                         // bit 0: cleared while a map is written, by the game's own code too
 constexpr uint64_t kOverridable = 0x0200000000000000;
 constexpr int kMinPairs = 2000, kPairs = 64, kMaxHelpers = 15;
+// FField, FProperty, FStructProperty / FArrayProperty, UStruct (the patterns of InstallParallelSave contain +70 and +78 for a map)
+constexpr size_t kFieldClass = 8, kFieldNext = 0x18, kElemSize = 0x34, kPropOffset = 0x44, kStructOf = 0x70, kArrayInner = 0x78;
+constexpr size_t kClassName = 8, kObjectName = 0x18, kSuper = 0x40, kChildProps = 0x50, kStructSize = 0x58;
+constexpr int kNameSlot = 0x168 / 8;
 
 MapFn g_mapOrig;
 CtorFn g_archiveCtor, g_archiveDtor, g_proxyDtor, g_fastDtor;
@@ -53,6 +68,7 @@ struct Worker {
     alignas(16) uint8_t mem[0x100], proxy[0x100], fast[0x180], wrap[0x40];
     uint8_t memState[8], proxyState[8], fastState[8];
     Memo memo; void* slot = nullptr;
+    Array one = {};  // SaveReuse: a single record, for the check
 };
 Worker g_worker[kMaxHelpers + 1];  // 0 = the game thread
 
@@ -66,7 +82,25 @@ struct Job {
     SRWLOCK lock; int placed; int64_t total; volatile LONG copying;
     Piece** ready; int32_t* at;  // at[chunks] = the end
     Piece* spare;
+    // SaveReuse
+    bool reuse; int turn;
+    volatile LONG wrong;  // a kept record's bytes are not what the game's code makes of it
+    volatile LONG64 reused, made, lost, checked;
 } g_job;
+
+// ---- SaveReuse: one block per place in the map (see save_reuse.h); only touched during a save, each place by one thread ----
+reuse::Kept** g_kept = nullptr; int g_keptRoom = 0;
+HANDLE g_heap = nullptr;
+void* g_layoutOf = nullptr; bool g_layoutOk = false;  // the map property CheckLayout looked at last, and what it found
+struct KeptFor { void* prop; int32_t stride, valueOffset; uint8_t state[3][kStateLen]; } g_keptFor;  // what the kept bytes were made with
+int g_saveTurn = 0;
+
+void DropKept()
+{
+    if (g_heap) HeapDestroy(g_heap);
+    g_heap = nullptr;
+    free(g_kept); g_kept = nullptr; g_keptRoom = 0;
+}
 
 void* BoolSlot(void* o, int off) { return At<void*>(Vt(o), off); }
 
@@ -126,6 +160,53 @@ void WriteItem(void* ar, void* slot, void* prop, uint8_t* item)
     reinterpret_cast<MapFn>(BoolSlot(prop, kSerializeItem))(prop, slot, item, nullptr);
     g_pop(&s);
 }
+// SaveReuse: as WriteChunk, on a helper's archives. A record that is as it was when its bytes were made gets those bytes.
+void WriteChunkReuse(Worker& w, int chunk, Array* out)
+{
+    Job& j = g_job;
+    out->num = 0;
+    At<Array*>(w.mem, kMemArray) = out;
+    At<int64_t>(w.mem, kMemOffset) = 0;
+    void *key = At<void*>(j.prop, kKeyProp), *value = At<void*>(j.prop, kValueProp);
+    const int first = chunk * kPairs, end = first + kPairs < j.count ? first + kPairs : j.count;
+    int check = first + (j.turn + chunk * 7) % kPairs;  // from here on, the first one that compares equal is checked
+    int64_t reused = 0, made = 0, lost = 0, checked = 0;
+    for (int i = first; i < end; ++i) {
+        const int32_t place = j.index[i];
+        uint8_t* pair = j.data + static_cast<int64_t>(place) * j.stride;
+        uint8_t* record = pair + j.valueOffset;
+        reuse::Kept*& k = g_kept[place];
+        if (k && reuse::Unchanged(k, pair, record)) {
+            if (i >= check) {
+                check = j.count;
+                w.one.num = 0;
+                At<Array*>(w.mem, kMemArray) = &w.one; At<int64_t>(w.mem, kMemOffset) = 0;
+                WriteItem(w.fast, w.slot, key, pair);
+                WriteItem(w.fast, w.slot, value, record);
+                const bool same = static_cast<uint32_t>(w.one.num) == k->len && !memcmp(w.one.data, k->Bytes(), k->len);
+                At<Array*>(w.mem, kMemArray) = out; At<int64_t>(w.mem, kMemOffset) = out->num;
+                if (!same) { InterlockedExchange(&j.wrong, 1); InterlockedExchange(&j.failed, 1); return; }
+                ++checked;
+            }
+            reinterpret_cast<void (*)(void*, const void*, int64_t)>(g_sites.writerSerialize)(w.mem, k->Bytes(), k->len);
+            ++reused;
+            continue;
+        }
+        const int32_t at = out->num;
+        WriteItem(w.fast, w.slot, key, pair);
+        WriteItem(w.fast, w.slot, value, record);
+        k = reuse::Keep(g_heap, k, pair, record, out->data + at, static_cast<uint32_t>(out->num - at));
+        ++made;
+        if (!k) ++lost;
+#ifdef LPF_BENCH
+        // 4: every kept record is wrong (the check in each chunk must notice); 5: one is, and not where the pieces are checked
+        if (k && (g_testFault == 4 || (g_testFault == 5 && i == 100 * kPairs + 5))) k->Bytes()[0] ^= 1;
+#endif
+    }
+    InterlockedExchangeAdd64(&j.reused, reused); InterlockedExchangeAdd64(&j.made, made);
+    InterlockedExchangeAdd64(&j.lost, lost); InterlockedExchangeAdd64(&j.checked, checked);
+}
+
 void WriteChunk(void* mem, void* ar, void* slot, int chunk, Array* out)
 {
     out->num = 0;
@@ -185,7 +266,8 @@ void Work(Worker& w)
         if (c >= g_job.chunks) break;
         Piece* p = TakePiece();
         if (!p) { InterlockedExchange(&g_job.failed, 1); break; }
-        WriteChunk(w.mem, w.fast, w.slot, c, &p->bytes);
+        if (g_job.reuse) WriteChunkReuse(w, c, &p->bytes);
+        else WriteChunk(w.mem, w.fast, w.slot, c, &p->bytes);
 #ifdef LPF_BENCH
         if (g_testFault == 1 || (g_testFault == 2 && c == 100)) p->bytes.data[p->bytes.num / 2] ^= 1;
         if (g_testFault == 3 && c == 100) w.mem[kState + 1] |= 2;
@@ -199,15 +281,23 @@ void Work(Worker& w)
 // ---- helper threads: asleep except during a save. g_seats = helpers still wanted | helpers at work << 16 ----
 HANDLE g_wake; int g_helpers = 0;
 volatile LONG g_seats = 0;
+void (*volatile g_task)(int) = nullptr;  // what the helpers do instead of Work (RunHelpers); set while no seat is free or taken
 DWORD WINAPI Helper(void* arg)
 {
     Worker& w = *static_cast<Worker*>(arg);
+#ifdef LPF_SELFTEST
+    if (g_helperInit) g_helperInit();
+#endif
     for (;;) {
         WaitForSingleObject(g_wake, INFINITE);
         LONG s = g_seats;
         while (s & 0xFFFF) {
             const LONG was = InterlockedCompareExchange(&g_seats, s - 1 + 0x10000, s);
-            if (was == s) { Work(w); InterlockedExchangeAdd(&g_seats, -0x10000); break; }
+            if (was == s) {
+                if (void (*task)(int) = g_task) task(static_cast<int>(&w - g_worker)); else Work(w);
+                InterlockedExchangeAdd(&g_seats, -0x10000);
+                break;
+            }
             s = was;
         }
     }
@@ -233,6 +323,118 @@ bool StartHelpers(int n)
         ++g_helpers;
     }
     return g_helpers > 0;
+}
+
+// ---- SaveReuse: is the record what save_reuse.h takes it for? Asked of the game's own description of it, once per map property.
+bool Peek(const void* p, void* out, size_t n)
+{
+    SIZE_T got = 0;
+    return p && ReadProcessMemory(GetCurrentProcess(), p, out, n, &got) && got == n;
+}
+template <class T> T Read(const void* p, size_t off) { T v = T(); Peek(static_cast<const uint8_t*>(p) + off, &v, sizeof v); return v; }
+
+// The text of an engine name, by the game's own code through this worker's archives.
+bool NameText(Worker& w, uint64_t name, char* out, int cap)
+{
+    w.one.num = 0;
+    At<Array*>(w.mem, kMemArray) = &w.one; At<int64_t>(w.mem, kMemOffset) = 0;
+    reinterpret_cast<void* (*)(void*, uint64_t*)>(Vt(w.proxy)[kNameSlot])(w.proxy, &name);
+    const int32_t len = w.one.num >= 5 ? At<int32_t>(w.one.data, 0) : 0;  // with the 0 at the end; 16-bit characters have a negative one
+    if (len < 1 || len >= cap || w.one.num != 4 + len) return false;
+    memcpy(out, w.one.data + 4, static_cast<size_t>(len));
+    return !out[len - 1];
+}
+bool IsClass(Worker& w, const void* field, const char* cls)
+{
+    char t[64];
+    const void* c = Read<void*>(field, kFieldClass);
+    return c && NameText(w, Read<uint64_t>(c, kClassName), t, sizeof t) && !strcmp(t, cls);
+}
+bool IsNamed(Worker& w, const void* object, const char* name)
+{
+    char t[64];
+    return object && NameText(w, Read<uint64_t>(object, kObjectName), t, sizeof t) && !strcmp(t, name);
+}
+bool IsBytes(Worker& w, const void* inner) { return inner && IsClass(w, inner, "ByteProperty") && Read<int32_t>(inner, kElemSize) == 1 && !Read<void*>(inner, kStructOf); }  // no enum
+
+struct Want { int32_t offset, size; const char* cls; };
+// The fields of the struct must be exactly `want`; `found` gets them in that order.
+bool Fields(Worker& w, const void* strukt, int32_t size, const Want* want, int n, const void** found)
+{
+    if (Read<int32_t>(strukt, kStructSize) != size || Read<void*>(strukt, kSuper)) return false;
+    int seen = 0;
+    for (int i = 0; i < n; ++i) found[i] = nullptr;
+    for (const void* f = Read<void*>(strukt, kChildProps); f; f = Read<void*>(f, kFieldNext)) {
+        if (++seen > n) return false;
+        const int32_t off = Read<int32_t>(f, kPropOffset), sz = Read<int32_t>(f, kElemSize);
+        int i = 0;
+        while (i < n && (want[i].offset != off || found[i])) ++i;
+        if (i == n || want[i].size != sz || !IsClass(w, f, want[i].cls)) return false;
+        found[i] = f;
+    }
+    return seen == n;
+}
+bool CheckLayout(Worker& w)
+{
+    using namespace reuse;
+    static const Want record[] = {{0x00, 16, "StructProperty"}, {0x10, 8, "NameProperty"}, {kMidAt, 0x60, "StructProperty"}, {0x80, 1, "BoolProperty"}, {0x81, 1, "BoolProperty"},
+                                  {0x82, 1, "BoolProperty"}, {kMapName, 16, "StrProperty"}, {kClassAt, 0x28, "SoftClassProperty"}, {kComps, 16, "ArrayProperty"}, {kData, 16, "ArrayProperty"}};
+    static const Want comp[] = {{0, 8, "NameProperty"}, {8, 16, "ArrayProperty"}};
+    const Job& j = g_job;
+    const void *key = At<void*>(j.prop, kKeyProp), *value = At<void*>(j.prop, kValueProp), *f[10], *c[2];
+    if (j.valueOffset < kKeySize || j.stride < j.valueOffset + kValueSize) return false;
+    if (!IsClass(w, key, "StructProperty") || Read<int32_t>(key, kElemSize) != kKeySize || !IsNamed(w, Read<void*>(key, kStructOf), "Guid")) return false;
+    if (!IsClass(w, value, "StructProperty") || Read<int32_t>(value, kElemSize) != kValueSize) return false;
+    const void* rec = Read<void*>(value, kStructOf);
+    if (!rec || !Fields(w, rec, kValueSize, record, 10, f)) return false;
+    if (Read<void*>(f[0], kStructOf) != Read<void*>(key, kStructOf) || !IsNamed(w, Read<void*>(f[2], kStructOf), "Transform")) return false;
+    const void* inner = Read<void*>(f[8], kArrayInner);
+    if (!inner || !IsClass(w, inner, "StructProperty") || Read<int32_t>(inner, kElemSize) != kCompSize) return false;
+    const void* cs = Read<void*>(inner, kStructOf);
+    if (!cs || !Fields(w, cs, kCompSize, comp, 2, c)) return false;
+    return IsBytes(w, Read<void*>(c[1], kArrayInner)) && IsBytes(w, Read<void*>(f[9], kArrayInner));
+}
+
+void StateOf(const void* archive, uint8_t* out)  // as SameState compares it
+{
+    memcpy(out, static_cast<const uint8_t*>(archive) + kState, kStateLen);
+    out[4] &= 6; memset(out + 5, 0, 3);
+}
+
+// SaveReuse in this save? Also lets go of what cannot be used any more. g_job is set up; `bits`: the map's places in use.
+bool ReadyToReuse(int slots, const uint32_t* bits)
+{
+    Job& j = g_job;
+    if (GetCurrentThreadId() != g_gameThread) return false;  // only where nothing else can change a record meanwhile
+    if (!g_cfg.saveReuse || !KnownBuild()) { DropKept(); return false; }
+    if (g_layoutOf != j.prop) {
+        g_layoutOf = j.prop;
+        Worker& w = g_worker[0];
+        g_layoutOk = Open(w) && CheckLayout(w);
+        g_layoutOk = Close(w) && g_layoutOk;
+        Log("[save] SaveReuse: the game's description of a record is %s", g_layoutOk ? "as expected" : "NOT as expected; every record is written anew at each save, as before");
+    }
+    if (!g_layoutOk) { DropKept(); return false; }
+    KeptFor now = {};
+    now.prop = j.prop; now.stride = j.stride; now.valueOffset = j.valueOffset;
+    StateOf(j.mainMem, now.state[0]); StateOf(j.mainProxy, now.state[1]); StateOf(j.mainFast, now.state[2]);
+    if (g_kept && memcmp(&now, &g_keptFor, sizeof now)) {
+        static int said = 0;
+        if (said++ < 5) Log("[save] SaveReuse: this save is written with other settings than the one before; the kept records are let go");
+        DropKept();
+    }
+    g_keptFor = now;
+    if (!g_heap && !(g_heap = HeapCreate(0, 0, 0))) return false;
+    if (slots > g_keptRoom) {
+        const int room = slots + slots / 4 + 64;
+        auto** t = static_cast<reuse::Kept**>(realloc(g_kept, static_cast<size_t>(room) * sizeof(void*)));
+        if (!t) { DropKept(); return false; }
+        memset(t + g_keptRoom, 0, static_cast<size_t>(room - g_keptRoom) * sizeof(void*));
+        g_kept = t; g_keptRoom = room;
+    }
+    for (int i = 0; i < g_keptRoom; ++i)  // places that are empty now
+        if (g_kept[i] && (i >= slots || !(bits[i >> 5] >> (i & 31) & 1))) { reuse::Drop(g_heap, g_kept[i]); g_kept[i] = nullptr; }
+    return true;
 }
 
 // Two pieces once more, on this thread, through the save's own archives (writing into a spare array meanwhile) and with every
@@ -309,6 +511,8 @@ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* 
     j.out = out; j.next = 0; j.failed = 0; j.hits = 0; j.misses = 0;
     j.placed = 0; j.total = out->num; j.copying = 0; j.ready = ready; j.at = at;
     memset(ready, 0, static_cast<size_t>(j.chunks) * 8);
+    j.reuse = ReadyToReuse(slots, bits);
+    j.turn = g_saveTurn++; j.wrong = 0; j.reused = 0; j.made = 0; j.lost = 0; j.checked = 0;
     MemoryBarrier();
     const int seats = helpers < g_helpers ? helpers : g_helpers;
     InterlockedExchange(&g_seats, seats);
@@ -328,6 +532,7 @@ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* 
         if (p->bytes.data) reinterpret_cast<FreeFn>(g_sites.free)(p->bytes.data);
         free(p);
     }
+    if (j.wrong) { g_why = "a check failed"; NoteMismatch("a record kept from the save before"); DropKept(); return undo(); }
     if (j.failed || j.placed != j.chunks) return undo();
     at[j.chunks] = static_cast<int32_t>(j.total);
     out->num = static_cast<int32_t>(j.total);
@@ -335,8 +540,9 @@ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* 
     g_last.threads = seats + 1; g_last.chunks = j.chunks;
     g_last.hits = j.hits; g_last.misses = j.misses;
     g_last.pieces = kept;
+    g_last.reuse = j.reuse; g_last.reused = j.reused; g_last.made = j.made; g_last.lost = j.lost; g_last.checked = j.checked;
     const int64_t t = Now();
-    if (!SpotCheck()) { g_why = "a check failed"; NoteMismatch("a piece of the save written in parallel"); g_last.threads = 0; return undo(); }
+    if (!SpotCheck()) { g_why = "a check failed"; NoteMismatch("a piece of the save written in parallel"); g_last.threads = 0; DropKept(); return undo(); }
     g_last.checkMs = TicksToMs(Now() - t);
     return true;
 }
@@ -366,6 +572,27 @@ void HookMap(void* prop, void* slot, void* value, const void* defaults)
 }  // namespace
 
 void BeginParallelSave() { g_last = ParallelStats(); }
+uint8_t* HelperMem(int h) { return g_worker[h].mem; }
+uint8_t* HelperProxy(int h) { return g_worker[h].proxy; }
+Memo& HelperMemo(int h) { return g_worker[h].memo; }
+int RunHelpers(void (*task)(int))
+{
+    const int helpers = WantedHelpers();
+    if (!helpers || !StartHelpers(helpers)) return 0;
+    const int seats = helpers < g_helpers ? helpers : g_helpers;
+    g_task = task;
+    MemoryBarrier();
+    InterlockedExchange(&g_seats, seats);
+    ReleaseSemaphore(g_wake, seats, nullptr);
+    task(0);
+    // As in WriteMap: nobody new, then wait for those at work.
+    InterlockedAnd(&g_seats, static_cast<LONG>(0xFFFF0000));
+    for (int spin = 0; g_seats; ++spin) if (spin < 2000) YieldProcessor(); else SwitchToThread();
+    g_task = nullptr;
+    return seats + 1;
+}
+void DropKeptRecords() { DropKept(); }
+const void* RecordMapProperty() { return g_layoutOk ? g_layoutOf : nullptr; }
 const ParallelStats& LastParallel() { return g_last; }
 
 bool WorkerArchive(void* mem, Memo** memo, bool* raw)

@@ -27,6 +27,7 @@ void Jump(uint8_t* at, const void* to) { memcpy(at, "\xFF\x25\0\0\0\0", 6); memc
 int Hex(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
 }  // namespace
 
+bool KnownBuild() { return g_sites.stamp == kKnownStamp; }
 uint8_t* Rip(uint8_t* insn, int dispAt, int len) { int32_t d; memcpy(&d, insn + dispAt, 4); return insn + len + d; }
 
 uint8_t* FindCode(const char* name, uint32_t rva, const char* pattern)
@@ -97,6 +98,21 @@ bool RedirectCall(uint8_t* call, void* hook)
     uint8_t code[14]; Jump(code, hook);
     const int32_t rel = static_cast<int32_t>(stub - (call + 5));
     return WriteCode(stub, code, 14) && WriteCode(call + 1, &rel, 4);
+}
+
+bool RedirectIndirect(uint8_t* call, const uint8_t* pre, int n, void* hook)
+{
+    // FF /2 with a 32-bit displacement and no SIB byte: FF 90..97 except 94
+    if (call[0] != 0xFF || (call[1] & 0xF8) != 0x90 || call[1] == 0x94 || n < 0 || n > 16) return false;
+    uint8_t* stub = Near(static_cast<size_t>(n + 14));
+    if (!stub) return false;
+    uint8_t code[16 + 14];
+    memcpy(code, pre, static_cast<size_t>(n));
+    Jump(code + n, hook);
+    uint8_t insn[6] = {0xE8, 0, 0, 0, 0, 0x90};  // call stub; nop
+    const int32_t rel = static_cast<int32_t>(stub - (call + 5));
+    memcpy(insn + 1, &rel, 4);
+    return WriteCode(stub, code, static_cast<size_t>(n + 14)) && WriteCode(call, insn, 6);
 }
 
 // ---- console variables: IConsoleManager's name -> object map ----

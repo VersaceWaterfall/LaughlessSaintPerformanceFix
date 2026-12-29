@@ -6,7 +6,7 @@ Numbers are from 2880x1620, everything on Epic, RTX 5090 and Ryzen 7 7800X3D, un
 (centimetres) per second; the mount does about 850.
 
 How to read the evidence: an on/off comparison inside one session, in the order A-B-B-A, counts most. Separate runs count less,
-because the state of the PC changes. Every fix except the crash guard (8) was built by one worker and then checked by a second one, in the disassembly and in the running game.
+because the state of the PC changes. Every fix except the crash guard (8) and the reuse of save records (10) was built by one worker and then checked by a second one, in the disassembly and in the running game.
 
 ## Where an ordinary frame goes
 
@@ -133,7 +133,7 @@ at a time with the game's own code and the game's own archive objects, and the p
 In the 28 minutes of stability runs all fully compared saves (28 with `VerifySaves=2`, 6 with the default) were identical. Errors put in on purpose were caught and the game got the right bytes; a single wrong byte in one piece is caught
 by the full comparison only.
 
-**Open.** What is left is mostly the collecting. Saves for a level change and by hand also write the file inside the frame (about 37 ms more).
+**Open.** Since 2.2 unchanged records are not written again, see [10](#10-records-that-did-not-change-save_reuseh-since-22). What is left after that is mostly the collecting. Saves for a level change and by hand also write the file inside the frame (about 37 ms more).
 
 ## 8. The game's own crash after jumps (`fix_streaming_crash.cpp`)
 
@@ -179,6 +179,48 @@ After loading a save the nearest one (7 m away) came first, 44 ms after the worl
 **Checked.** A stress run with the fix switched during play, jumps across the map, a quick save, two quick loads, a trip to the menu, the other save and quitting: no crash, both saves identical. A session of 9 minutes with random travel, four loads, three trips to the menu and eight switches changed during play: no crash, 29 saves, each compared in full with the game's own output, all identical. Going to the main menu and closing the game with four spawners still waiting (the frame rate limited to 6 fps to make the queue last): the game's own queue was simply dropped, exit code 0.
 
 **Open.** Dungeons, interiors, fights and co-op were not tested. At low FPS the frame-based wait is longer than it needs to be. `SpreadNPCs=0` switches it off and gives the game's setting its old value back.
+
+## 10. Records that did not change (`save_reuse.h`, since 2.2)
+
+**Cause.** With `SaveParallel` the writing step of an autosave still took about 14 ms: at every save the game turns all 15,000+ records of its big map into bytes again, although nearly all of them are as they were at the save before.
+
+**Fix.** `SaveReuse` keeps, for each record, the bytes the game's code made of it and a copy of what they were made from. At the next save the record is compared with that copy, byte by byte, over everything the game's code reads from it:
+GUID, name, transform, flags, map name, class reference, each component's name and bytes, and the actor's own bytes. The same: the kept bytes are used again. Different, new, or anything this code is not sure about (a class reference with a
+sub path, sizes out of range, a layout that does not match the game's own description of the struct): the game's code writes the record, as before. No further game code is touched; it sits inside the detour `SaveParallel` already had.
+
+**Measured.** Reuse off against on, alternating inside each session (A-B-B-A and B-A-A-B), 12 of 12 pairs:
+
+| the frame of an autosave | off | on |
+|---|---|---|
+| standing on a road | 34.8 ms | 28.5 ms |
+| standing in a town | 56.5 ms | 50.2 ms |
+| riding into the town, a save every 4 s | 57.1 ms | 50.6 ms |
+| the writing step alone | 14.2 ms | 7.4 ms |
+
+The first big save after the game starts fills the memory and takes 31-36 ms to write, against 27.5 ms in 2.1. Memory: about the size of a save, 60 MB (by design, not measured on its own).
+
+**Safety.**
+* Without the game (`tests/reuse_test.exe`): every one of 2,796 single-byte changes to a record was noticed, and 265 of 265 records that must not be kept were refused.
+* In the game, with every save compared in full against the game's own output (`VerifySaves=2`): 127 saves, all identical. That covered each switch flipped during play, saves 0.3 s apart, quick save and quick load, jumps across the map,
+  the main menu, the other save file, closing the game right after a save, and a 9-minute session with a save every 6 s.
+* Every save makes 1 in 64 of the kept records again the game's way and compares. The first three big saves per game and fix version are compared whole, as before.
+* Faults put in on purpose: four kinds were caught at once. The fifth, a single kept record gone wrong with the whole-save comparison switched off, was noticed after 12-55 saves. That is the limit of the rolling check.
+
+Built and tested in one session, without a second reviewer. Not tested: saves after fights and dialogue (the rig cannot start either; it triggers the same autosave directly), dungeons, co-op.
+
+**Open.** What is left of an autosave's frame is nearly all collecting: 15 ms on a road, 36 ms in a town.
+
+### Not in the release: collecting on several threads (`save_gather.cpp`)
+
+For every actor near the player (1,300 on a road, 4,000 in a town) the game runs the actor's "prepare for save" events and then turns the actor and each of its components into bytes with their own `Serialize`, all on the game thread
+(`5a3f6a0`, per actor `59fe3e0`). The second half is about two thirds of the time. The experiment leaves the events where they are, notes each object, and turns the noted objects into bytes on helper threads once the game has gone
+through all actors. Only classes with plain data are moved, the first objects of each class are done both ways and compared, and 1 in 32 after that.
+
+**Measured in the test copy, on top of `SaveReuse`:** the frame of an autosave went from 50.2 to 40.8 ms in the town and from 28.6 to 25.9 ms on the road, 8 of 8 pairs. About 173,000 objects were done both ways without a difference, 252,505 were moved.
+
+**Why it is not released.** Its table of classes is keyed by a class's address. The game unloads classes while you travel, and a different class can later sit at the same address and inherit the old verdict, so an object that was never
+checked could be moved. All three runs crashed in the rig's own report on such stale entries. Only four `Serialize` functions were seen (`25FF8C0` for nearly everything, `2833D90`, `5C8C4B0`, `52BA6F0`), and none of them has been
+read to the end. A released `version.dll` cannot switch this code on; the test rig can.
 
 ## Tried and left out
 

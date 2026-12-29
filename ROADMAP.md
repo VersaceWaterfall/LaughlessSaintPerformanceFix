@@ -11,10 +11,12 @@ Ordered by how much a player would notice. Take anything; say so in an issue fir
 
 ## Known hitches that are left
 
-4. **Autosaves, 35-58 ms.** The largest regular hitch. Two parts are left: about 15 ms of writing, and 15-57 ms of collecting the state of every live actor.
-   * The writing can move out of the frame. An unfinished patch does that: [`experiments/save-in-background.patch`](experiments/README.md).
-   * The collecting runs the actors' own Blueprint events, so it cannot simply go to another thread. Idea: collect part of the actors per frame, if their states may be some frames apart.
+4. **Autosaves, 28-50 ms.** Still the largest regular hitch. Since 2.2 the writing is down to about 7 ms; what is left is *collecting*: the game asks every actor near you for its state, 15 ms on a road and 36 ms in a town.
+   * An experiment does two thirds of the collecting on helper threads and took a town save from 50 to 41 ms in tests. It has a known flaw and cannot be switched on in a release: [experiments](experiments/README.md).
+     To finish it: a class table that survives classes being unloaded, a full read of the four `Serialize` functions it relies on, then a test round.
+   * The events in the collecting are the actors' own Blueprint code, so they have to stay on the game thread. Spreading them over several frames would mix moments in one save: not planned.
    * Saves for a level change and saves by hand write the file inside the frame, about 37 ms more.
+   * `HoldAutosaves=1` in the ini already makes automatic saves wait until you slow down.
 5. **The first use of a shader, up to 160 ms, rare.** A pipeline that is needed for the first time can meet Windows' shader cache while it writes its journal to disk, and waits. Seen in tests as single frames of 31, 123 and 160 ms.
    Ideas: make these pipelines earlier (the game's own precaching is on but misses some), or keep the cache's writing away from moments of drawing. Changing `D3DSCache.dll` itself was judged too risky.
 6. **Characters near towns: what is left.** `SpreadNPCs` (since 2.1) creates them one at a time: the longest frame there went from 22-28 to 16-20 ms. Open:

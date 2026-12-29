@@ -1,0 +1,25 @@
+# Normal play: a ride across the whole map at mount speed (850 uu/s, about 7 minutes, the path of tour.txt) with two autosaves
+# asked for on the way, and 15 s standing in the village before it and in the town after it.
+menu
+load AutoSave2
+calm
+wait 3
+go 107000,180000,5250 82589,-33016,4594
+window
+wait 5
+begin village
+still 15
+end
+begin ride
+fly 850 98863,108995,5030
+autosave
+fly 850 82589,-33016,4594 12000,18195,4700
+autosave
+fly 850 -26671,46253,4788
+end
+go 12000,19000,5000
+wait 5
+begin town
+still 15
+end
+quit

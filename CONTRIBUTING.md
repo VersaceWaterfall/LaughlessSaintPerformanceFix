@@ -7,7 +7,7 @@
 3. Copy `LaughlessPerfFix.log` **before you start the game again** (each start overwrites it).
 4. [Open an issue](../../issues/new/choose) with the log, your PC and your graphics settings.
 
-A fair before/after: same place, same settings, all fixes on and then all at 0 in the ini. They can be switched while the game runs, except `KeepPipelines`.
+A fair before/after: same place, same settings, all fixes on and then all at 0 in the ini (leave `StreamingCrashGuard=1`: it only stops a crash). They can be switched while the game runs, except `KeepPipelines`.
 
 ## With code
 
@@ -15,7 +15,7 @@ A fair before/after: same place, same settings, all fixes on and then all at 0 i
 
 You need [Zig](https://ziglang.org/) 0.17 (0.17.1 was used) and a POSIX shell.
 
-    ZIG=/path/to/zig sh build.sh            # dist/version.dll and tests/selftest.exe
+    ZIG=/path/to/zig sh build.sh            # dist/version.dll, tests/selftest.exe and tests/reuse_test.exe
     ZIG=/path/to/zig sh build.sh bench      # also the save benchmark, never install this one
     ZIG=/path/to/zig sh tests/rig/build.sh  # the test driver, never install this one either
 
@@ -25,6 +25,8 @@ You need [Zig](https://ziglang.org/) 0.17 (0.17.1 was used) and a POSIX shell.
 
       python tools/marks.py MySave.sav my.marks
       tests/selftest.exe "path/to/The_Holy_Fool-Win64-Shipping.exe" MySave.sav my.marks
+
+* **Offline, no game needed at all:** `tests/reuse_test.exe` changes every byte of a save record in turn and checks that `SaveReuse` notices.
 
 * **In the game:** the rig in [`tests/rig`](tests/rig/HOWTO.md) flies fixed routes through a copy of the game, records every frame and can profile single hitches.
 
@@ -38,7 +40,7 @@ You need [Zig](https://ziglang.org/) 0.17 (0.17.1 was used) and a POSIX shell.
 | `src/fix_*.cpp`, `save_*.cpp` | one module per problem, each with `bool Install...Fix()` |
 | `src/LaughlessPerfFix.ini` | the settings, with a plain explanation each |
 | `tests/`, `tools/` | never part of the released DLL |
-| `experiments/` | not finished, not in the DLL |
+| `experiments/` | not finished, cannot be switched on in a released DLL |
 
 ### Rules for a fix
 

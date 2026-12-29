@@ -5,7 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-namespace lpf { int CollisionWaiting(); int CollisionBiggest(double*, double*); void CollisionStats(); void* CollisionWaitingComponent(); }
+namespace lpf { int CollisionWaiting(); int CollisionBiggest(double*, double*); void CollisionStats(); void* CollisionWaitingComponent(); void GatherReport(); }
 using namespace ue;
 
 namespace rig {
@@ -496,6 +496,7 @@ bool Do(const Line& l, double secs, double dt)
         if (!strcmp(what, "cvars")) DumpCvars(p); else if (!strcmp(what, "objects")) DumpObjects(p); else if (!strcmp(what, "sdk")) DumpSdk(p);
         return true;
     }
+    if (is("gather")) { lpf::GatherReport(); return true; }  // SaveGatherParallel: every class seen so far, with what was found
     if (is("nosave")) {  // no autosaves from here on (they would land at a different place in every run)
         if (Object* o = Subsystem("HFAutoSaveSubsystem")) Call(o, "BeginAutosaveSuppression").Run();
         return true;

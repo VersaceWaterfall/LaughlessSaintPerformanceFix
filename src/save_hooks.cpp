@@ -9,7 +9,7 @@
 //   (The game has a cache of its own for some of its saves; the usual autosaves and manual saves do not use it.)
 // SaveReserve: the output array grows step by step, copying itself each time. It starts at the size the same kind of save
 //   had last time instead.
-// SaveParallel: see save_parallel.cpp.
+// SaveParallel, SaveReuse: see save_parallel.cpp and save_reuse.h.
 //
 // Ideas: OblivionPerfFix by LTSharpe (SaveDataBulk; MIT). This is a new implementation for UE 5.8.
 #include "save.h"
@@ -112,11 +112,13 @@ void SaveVerifyCount()
 bool HookCollect(void* subsystem, uint8_t onlyCreate)
 {
     const LONG tid = static_cast<LONG>(GetCurrentThreadId());
-    if (onlyCreate || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) return g_collectOrig(subsystem, onlyCreate);
+    if (onlyCreate || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) { StopGather(); return g_collectOrig(subsystem, onlyCreate); }
     const int64_t t0 = Now();
     g_memo.Reset();
     g_checkNames = VerifyDue();
+    BeginGather();
     const bool ok = g_collectOrig(subsystem, onlyCreate);
+    EndGather();
     g_checkNames = false;
     InterlockedExchange(&g_active, 0);
     const int64_t dt = Now() - t0;
@@ -128,7 +130,7 @@ bool HookCollect(void* subsystem, uint8_t onlyCreate)
 bool HookSave(void* saveGame, Array* out)
 {
     const LONG tid = static_cast<LONG>(GetCurrentThreadId());
-    if (!saveGame || !out || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) return g_saveOrig(saveGame, out);
+    if (!saveGame || !out || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) { StopGather(); return g_saveOrig(saveGame, out); }
     const int64_t t0 = Now();
     LastSize* last = SizeOf(At<void*>(saveGame, 0x10));  // UObject::ClassPrivate
     g_memo.Reset();
@@ -136,7 +138,7 @@ bool HookSave(void* saveGame, Array* out)
     if (g_cfg.saveReserve && last && last->bytes > 65536 && last->bytes < 1 << 30 && !out->data && !out->num && !out->max)
         Reserve(out, last->bytes + last->bytes / 32);
     bool ok = g_saveOrig(saveGame, out);
-    if (g_broken) { InterlockedExchange(&g_active, 0); out->num = 0; ok = g_saveOrig(saveGame, out); }  // a check failed: all of it the game's own way
+    if (g_broken) { InterlockedExchange(&g_active, 0); out->num = 0; ok = g_saveOrig(saveGame, out); DropKeptRecords(); }  // a check failed: all of it the game's own way
     const int64_t t1 = Now();
     const ParallelStats& p = LastParallel();
     const int64_t hits = g_memo.hits + p.hits, misses = g_memo.misses + p.misses;
@@ -153,13 +155,16 @@ bool HookSave(void* saveGame, Array* out)
         const double ms = TicksToMs(Now() - v0);
         if (ok2 && stock.num == out->num && !memcmp(stock.data, out->data, static_cast<size_t>(stock.num))) {
             InterlockedIncrement64(&g_stats.verified);
-            InterlockedIncrement(&g_verifiedOk);
-            SaveVerifyCount();
+            // A save in which SaveReuse had nothing kept yet (the first one after the game started) says nothing about it: two of
+            // those per session at most are compared without being counted.
+            static int notCounted = 0;
+            if (!p.reuse || p.reused || ++notCounted > 2) { InterlockedIncrement(&g_verifiedOk); SaveVerifyCount(); }
             snprintf(verify, sizeof verify, "; the game's own way: %.1f ms, bytes identical", ms);
         } else {
             InterlockedIncrement64(&g_stats.mismatched);
             InterlockedExchange(&g_broken, 1);
             if (ok2) { const Array t = *out; *out = stock; stock = t; }  // the game gets its own bytes
+            DropKeptRecords();
             snprintf(verify, sizeof verify, "; DIFFERS from the game's own way: its bytes were kept, save fixes are now OFF");
         }
         if (stock.data) reinterpret_cast<FreeFn>(g_sites.free)(stock.data);
@@ -167,11 +172,18 @@ bool HookSave(void* saveGame, Array* out)
     InterlockedIncrement64(&g_stats.saves);
     if (GetCurrentThreadId() == g_gameThread) InterlockedExchangeAdd64(&g_stats.ticks, Now() - t0);
     if (out->num >= kBigSave || *verify) {
-        char par[96] = "";
-        if (p.threads) snprintf(par, sizeof par, ", records %.1f ms by %d threads, %d buffers + check %.1f ms", p.ms - p.checkMs, p.threads, p.pieces, p.checkMs);
-        Log("[save] %.1f MB in %.1f ms (names: %lld reused, %lld converted%s)%s%s; collected before in %.1f ms (names: %lld reused)", out->num / 1e6, TicksToMs(t1 - t0),
+        char par[224] = "", kept[112] = "";
+        if (p.reuse) snprintf(kept, sizeof kept, " (%lld as kept of which %lld checked, %lld written anew of which %lld cannot be kept)", static_cast<long long>(p.reused),
+                              static_cast<long long>(p.checked), static_cast<long long>(p.made), static_cast<long long>(p.lost));
+        if (p.threads) snprintf(par, sizeof par, ", records %.1f ms by %d threads%s, %d buffers + check %.1f ms", p.ms - p.checkMs, p.threads, kept, p.pieces, p.checkMs);
+        char gather[200] = "";
+        const GatherStats& g = LastGather();
+        if (g_collectMs > 0 && g.jobs)
+            snprintf(gather, sizeof gather, "; of %d objects %d turned into bytes by %d threads, %d done both ways (%d differ), %.1f ms of it", g.jobs, g.moved, g.threads,
+                     g.equal + g.differ, g.differ, g.ms);
+        Log("[save] %.1f MB in %.1f ms (names: %lld reused, %lld converted%s)%s%s; collected before in %.1f ms (names: %lld reused%s)", out->num / 1e6, TicksToMs(t1 - t0),
             static_cast<long long>(hits), static_cast<long long>(misses), par,
-            GetCurrentThreadId() == g_gameThread ? "" : " on a background thread", verify, g_collectMs, static_cast<long long>(g_collectHits));
+            GetCurrentThreadId() == g_gameThread ? "" : " on a background thread", verify, g_collectMs, static_cast<long long>(g_collectHits), gather);
     }
     g_collectMs = 0; g_collectHits = 0;
     return ok;

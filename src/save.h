@@ -74,6 +74,33 @@ bool InstallParallelSave();
 void BeginParallelSave();        // before SaveGameToMemory, on its thread
 // A helper's own archive? Then its name memo; `raw` = write names the game's own way.
 bool WorkerArchive(void* mem, Memo** memo, bool* raw);
-struct ParallelStats { int threads, chunks, pieces; double ms, checkMs; int64_t hits, misses; };  // of the last save; threads 0 = not used
+struct ParallelStats {  // of the last save; threads 0 = not used
+    int threads, chunks, pieces; double ms, checkMs; int64_t hits, misses;
+    bool reuse; int64_t reused, made, lost, checked;  // SaveReuse: on in this save; records that got their kept bytes / were written anew / of those, not kept / kept ones checked
+};
 const ParallelStats& LastParallel();
+void DropKeptRecords();          // SaveReuse: frees what is kept. Only on the thread of a save, or when no save can use it any more.
+const void* RecordMapProperty(); // the game's description of the records map, once a save has shown it to be what save_reuse.h takes it for
+
+// The helper threads and their archives, for save_gather.cpp. 0 = the thread of the save itself. Only for the thread in g_active.
+uint8_t* HelperMem(int h);       // room for a memory writer (100h bytes)
+uint8_t* HelperProxy(int h);     // room for the archive that writes names and objects as text (100h bytes)
+Memo& HelperMemo(int h);
+int RunHelpers(void (*task)(int h));  // task(0) here and task(1..) on the helpers at the same time; the number of threads, 0 = no helpers, nothing ran
+
+// SaveGatherParallel (save_gather.cpp).
+struct GatherStats {  // of the last collecting
+    int threads, jobs;        // 0 = not used
+    int moved;                // objects turned into bytes by this code, after the game went through all actors
+    int equal, differ;        // objects done both ways: same bytes / other bytes (the game's are used)
+    int dropped, early;       // records the game did not keep; objects done at once because the game needed the bytes
+    double ms;
+};
+void BeginGather();              // around the game's collecting function, on its thread, while it holds g_active
+void EndGather();
+void StopGather();               // another collecting or save starts inside this one: what was left for later is done now
+const GatherStats& LastGather();
+#ifdef LPF_RIG
+void GatherReport();             // every class seen so far, to the log
+#endif
 }  // namespace lpf

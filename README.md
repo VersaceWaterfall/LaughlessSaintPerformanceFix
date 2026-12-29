@@ -1,87 +1,98 @@
 # Laughless Saint Performance Fix
 
-**Far less travel stutter and about 20 % more FPS in *The Lantern of the Laughless Saint*, with the same graphics and gameplay.**
-One DLL and one settings file. It changes the running game in memory only: no game file is touched, and your saves stay byte for
-byte what the game itself would have written.
+**Same graphics. Same gameplay. Far fewer stutters and more FPS in *The Lantern of the Laughless Saint*.**
 
-**[Download the latest release](../../releases/latest)** · [How each fix works](docs/findings.md) · [What still needs doing](ROADMAP.md) ·
-[How to help](CONTRIBUTING.md)
+![Laughless Saint Performance Fix: +18 % FPS, +79 % 1 % low FPS, 84 % fewer stutters on a 7-minute ride, same graphics and gameplay](docs/img/hero.jpg)
 
-> **Early days.** Everything here was measured on **one PC** (RTX 5090, Ryzen 7 7800X3D). It has had long automated test runs but
-> very little real play. If you have a different graphics card, less memory or a slower processor, your report is exactly what
-> this project needs: [send one](../../issues/new/choose).
+**[Download version 2.2.0](../../releases/latest)** · [How each fix works](docs/findings.md) · [What is still open](ROADMAP.md) · [How to help](CONTRIBUTING.md)
+
+One DLL and one settings file, placed next to the game's exe. It changes the running game in memory only: no game file is touched, and
+your saves stay byte for byte what the game itself would have written.
+
+| | |
+|---|---|
+| **Latest version** | 2.2.0, 29 December 2026. This is the version the author plays with. |
+| **Made for** | the Steam build of 19 December 2026 (build 27517935, exe stamp `1FCE7DD2`, Unreal Engine 5.8) |
+| **Measured on** | one PC: RTX 5090, Ryzen 7 7800X3D, 2880x1620, everything on Epic, hardware ray tracing on |
 
 ## Results
 
-2880x1620, everything on Epic, hardware ray tracing on. "Off" is the same DLL with every fix switched off.
+**A 7-minute ride across the whole map at mount speed, with the autosaves the game makes on the way.** Same PC, same save, same path,
+same settings. The only difference is the fix: "the game as it is" is the same DLL with every fix switched off. Two rides each, in the
+order off, on, on, off. No other mod was loaded.
 
-| | Off | On |
+| | The game as it is | With the fix | |
+|---|---|---|---|
+| **Average FPS** | 162 | **192** | +18 % |
+| **1 % low FPS** | 60 | **108** | +79 % |
+| **Stutters** (frames of 33.3 ms or more) | 25 and 20 | **3 and 4** | -84 % |
+| Frames of more than 100 ms | 9 and 7 | **0 and 0** | |
+| Longest frame | 204 and 188 ms | **71 and 65 ms** | |
+| Frames over 16.7 ms (below 60 fps) | 179 and 199 | **7 and 8** | -96 % |
+
+![Frame times of the ride, the game as it is above and with the fix below. The game as it is has many spikes of 50 to 190 ms, with the fix the highest is 65 ms.](docs/img/ride.png)
+
+What the chart shows, said plainly:
+
+* **The tall spikes with a mark under them are autosaves.** The game made five or six of them in the seven minutes, and each one froze
+  the picture for 150-200 ms. With the fix they take 26-41 ms on the road, 54-61 ms in the town at the end, and 65-71 ms for the first one
+  after the game starts. That is still a hitch you can see if you look for it. It is no longer a freeze.
+* **The other spikes are the world loading in as you ride:** paths for characters, the fish of a lake, the collision of a forest,
+  characters near a town. In the game as it is, 15 to 19 of them per ride were stutters, the longest 150 ms. With the fix none was:
+  every stutter that is left in these rides is an autosave.
+* **The whole line sits lower: more FPS all the time.** Standing still, before and after the ride: 139 -> 161 fps in a village and
+  143 -> 170 fps in a town. This part comes from two changes in how the graphics card is used, and the picture stays the same (see below).
+* **The two rides of each side agree** to within 1 % in FPS, so this is not luck of the run.
+
+How it was measured, so that you know what is in it and what is not:
+
+* A script moves the character along the path at the mount's speed, so that both sides ride exactly the same way. There is no
+  mount animation, no fight, no menu and no player input in it.
+* The double-check of the first three saves (see [below](#what-it-does-not-fix)) was switched off for these rides. With it, the first
+  three autosaves after installing stutter like the game's own.
+* The chart shows the second ride of each side. All four recordings gave the table above.
+
+**Your gain depends on your PC.** These numbers are from one very fast PC. Most of the stutters that are fixed are work for the
+processor, so a slower processor should have longer ones to begin with. Nobody has measured that yet. If you do,
+[please send the numbers](../../issues/new/choose), good or bad.
+
+### The worst case: flying across the map
+
+A stress test, not normal play: a flight across the whole map at about six times mount speed, so that the game has to load the world
+as fast as it can. This is where the travel stutters show most clearly. No autosaves in this one. Two flights each, off, on, on, off.
+
+| | The game as it is | With the fix |
 |---|---|---|
-| **Stress test: flight across the whole map** (about six times mount speed, two runs each) | | |
-| Longest frame | 157-158 ms | **27 ms** |
-| Frames over 33 ms / over 100 ms | 19-22 / 3 | **0 / 0** |
-| Frames over 16.7 ms | 140-150 | **14-15** |
-| 1 % low | 29 fps | **66 fps** |
-| Time lost to stutter in 87 s | 1.6 s | **0.17-0.19 s** |
-| **A real route at mount speed** (71 s, one run each) | | |
-| Longest frame | 30 ms | **17 ms** |
-| Frames over 16.7 ms | 13 | **1** |
-| Average | 88 fps | **104 fps** |
-| **Standing in a village** | 83-84 fps | **101-102 fps** |
-| **The frame of an autosave**, in a town | 176-186 ms | **56-58 ms** (on the road 35-40 ms) |
+| Average FPS | 152 | **182** |
+| 1 % low FPS | 38 | **88** |
+| Stutters (frames of 33.3 ms or more) | 17 and 16 | **0 and 0** |
+| Longest frame | 152 and 150 ms | **25 and 24 ms** |
 
-Another program was using about a quarter of the graphics card during the first three tests, on both sides alike. The graphics
-settings alone, measured without it: **village 137-141 -> 171-174 fps, the route 150-151 -> 181-183 fps**.
+![Frame times of the stress test, the game as it is above and with the fix below. The game as it is has spikes of up to 149 ms, with the fix no frame is longer than 24 ms.](docs/img/stress.png)
 
-**New in 2.1: characters near towns.** With everything else on, `SpreadNPCs` off against on, alternating inside each session:
+### The same picture
 
-| | Off | On |
-|---|---|---|
-| Flying past a town, longest frame (4 laps each) | 21.6-27.8 ms | **16.2-20.0 ms** |
-| Frames over 16.7 ms per lap | 6-9 | **0-2** |
-| Past a village at mount speed, longest frame (4 laps each) | 20.7-21.8 ms | **15.9-18.5 ms** |
+Nothing is switched to a lower quality. The same frozen scene with every fix off and on:
 
-Average FPS stays the same: it is the same work, spread over more frames. On the whole-map flight it took the longest frame from 28 to 23 ms
-and a third off the remaining stutter time (these runs had the graphics card to themselves, 181 fps on both sides).
+![Two scenes, each shown with every fix off and with every fix on. The pictures look the same.](docs/img/same-picture.jpg)
 
-### In real play
+Measured, not judged by eye: with every fix off and on, the two pictures differ by 0.51-0.55 of 255 brightness steps on average. Two
+pictures taken with every fix off both times differ by 0.59-0.70. So the difference is the game's own flicker from frame to frame. The one
+setting that does change the picture, `SmallLookChanges`, is off unless you switch it on.
 
-| | Before the fix (22 min) | With 2.0 (2 min) |
-|---|---|---|
-| Average | 137 fps | 163 fps |
-| 1 % low | 66 fps | 99 fps |
-| Frames of 33 ms or more | 29 (about 1.3 a minute) | 0 |
-| Longest frame | loading and 115-172 ms hitches | 26 ms |
+### Don't take our word for it
 
-Two minutes is a good sign, not proof: it was not the same place, and about 3 in 10 stretches of that length in the old session
-had no such frame either. The autosave right after it took 230 ms, because the first three saves are double-checked (see below).
-
-## Install
-
-1. Download the zip from [Releases](../../releases/latest).
-2. In Steam, right-click the game > Manage > Browse local files, and open `The_Holy_Fool\Binaries\Win64`.
-3. Put `version.dll` and `LaughlessPerfFix.ini` there, next to `The_Holy_Fool-Win64-Shipping.exe`.
-
-To check that it works, look for `LaughlessPerfFix.log` in the same folder after starting the game. It lists every part that was installed.
-
-**Uninstall:** delete `version.dll` and the `LaughlessPerfFix` files. Nothing else was changed.
-
-**After a game update:** each fix checks the game's code before touching it. If the code has changed, that fix stays off, says so
-in the log, and the game runs as it would without it. Made for the game build with exe stamp `1FCE7DD2`.
-
-## What to expect
-
-* **The first three big saves still stutter.** They are also made the game's own way and compared in full, for your safety.
-* **Later autosaves** are still a small hitch of about 35-58 ms.
-* **Characters near a town** are created one after the other. The last of a group is there a fraction of a second later than before
-  (8 of them after 0.2-0.3 s instead of 0.1 s at high FPS, longer at low FPS). They are made 55 m or more away, the nearest first.
-* **Something new on screen** can still cause a single stall, up to 160 ms in tests, when the game needs a shader for the first time.
-* **Memory:** about 0.4 GB more RAM and 450 MB more video memory. The video memory part switches itself off when less than 1 GB is free.
-* **Loading screens** are not faster.
+* **In two minutes, no tools:** every part of the fix has its own switch in `LaughlessPerfFix.ini`, and all but one work while the game
+  runs. Ride somewhere, set the switches to 0, save the file, ride back. `LaughlessPerfFix.log` lists every frame of 40 ms or more with
+  its time, and says when it was a save.
+* **With your own frame-time graph:** any overlay that shows frame times will do. Compare the same stretch with the fixes at 1 and at 0.
+* **The exact test above:** the ride is [`tests/rig/scripts/ride.txt`](tests/rig/scripts/ride.txt), the driver that rides it and records
+  every frame is in [`tests/rig`](tests/rig/HOWTO.md), and [`tools/charts.py`](tools/charts.py) drew the charts from those recordings.
 
 ## What it fixes
 
-The game does several big jobs inside a single frame. The fix makes those jobs cheaper or spreads them over many frames.
+The game does several big jobs inside a single frame. The fix makes those jobs cheaper or spreads them over many frames. Nothing is
+left out: the same tiles, fish, trees, characters and saves, at the same quality.
 
 | Setting | What the game does | What the fix does |
 |---|---|---|
@@ -99,56 +110,100 @@ The game does several big jobs inside a single frame. The fix makes those jobs c
 | `SaveParallel` | writes 15,000+ records one after the other | writes them on several threads |
 | `SaveNameCache` | converts about 800,000 names to text per save | converts each different name once per thread |
 | `SaveReserve` | grows the output step by step, copying it each time | starts at the size of the last save |
+| `SaveReuse` (new in 2.2) | writes every record again at every save, though nearly all are unchanged | a record that is byte for byte what it was at the last save gets the bytes it got then |
 | **A crash of the game** | | |
 | `StreamingCrashGuard` | can read a texture that was just unloaded after a jump across the map, and crash (`3116A56`); 4 of 4 test runs without any fix did | checks first whether the texture still exists; 0 of 3 runs crashed |
 
-"Same picture" was checked with frozen scenes: the difference between on and off is as small as between two pictures of the
-unchanged game. Everything is on by default, has its own switch in `LaughlessPerfFix.ini` (0 = the game's own way) and can be switched
-while the game runs, except `KeepPipelines`, which is read at the start.
+Everything is on by default, has its own switch in `LaughlessPerfFix.ini` (0 = the game's own way) and can be switched while the game
+runs, except `KeepPipelines`, which is read at the start. The cause of each stutter, the game function behind it and the measurements
+for each fix are in [findings.md](docs/findings.md).
 
 **Off by default, because they change something:** `SmallLookChanges` (a few more frames for a slightly softer picture) and
 `HoldAutosaves` (automatic saves wait while you move fast, 60 seconds at most).
 
+## What it does not fix
+
+* **Autosaves are still a hitch:** 26-41 ms on a road and 50-61 ms in a town, against 150-200 ms. Most of what is left is the game collecting the state of every
+  actor near you, which has to stay on the game's main thread.
+* **The first three big saves after you install it stutter as before, or more.** They are also made the game's own way and compared in
+  full, for your safety. The same happens once after each update of the game or of the fix.
+* **The first autosave after each start of the game is the longest,** 65-71 ms in the ride above: it has nothing to use again yet.
+* **Something new on screen** can still cause a single stall, up to 160 ms in tests, when the game needs a shader for the first time.
+* **Characters near a town** are created one after the other. The last of a group is there a fraction of a second later than before
+  (8 of them after 0.2-0.3 s instead of 0.1 s at high FPS, longer at low FPS). They are made 55 m or more away, the nearest first.
+* **Loading screens** are not faster.
+* **Memory:** about 0.4 GB more RAM and 0.5 GB more video memory at the end of the ride above. The video memory part switches itself off when less than 1 GB is free.
+* **Not measured at all yet:** fights, dungeons and interiors, saves after dialogue, co-op, sessions of more than a few minutes in
+  one go, AMD and Intel graphics cards, cards with little memory, slower processors, Linux/Proton, HDR, frame generation.
+
+## Will the developers fix this themselves?
+
+Moderators on the developers' Discord have told the maintainer that many of the problems this fix deals with are already fixed on
+their side and will come in official updates, with or without this project. That is good news and the best ending this project could
+have: most of these causes are far easier to fix in the game's own source code than from outside.
+
+Until those updates are out, this fix works on the build you can play today. And when they arrive:
+
+* A fix whose piece of game code has changed switches itself off and says so in the log. It does not guess.
+* **This project will be kept up to date for every game update:** tested and measured again on the new build, and every fix the game
+  no longer needs taken out.
+
+## Install (two minutes)
+
+1. Download the zip from [Releases](../../releases/latest).
+2. In Steam, right-click the game > Manage > Browse local files, and open `The_Holy_Fool\Binaries\Win64`.
+3. Put `version.dll` and `LaughlessPerfFix.ini` there, next to `The_Holy_Fool-Win64-Shipping.exe`.
+
+To check that it works, look for `LaughlessPerfFix.log` in the same folder after starting the game. It starts with the version and
+lists every part that was installed.
+
+**Update:** replace both files. **Uninstall:** delete `version.dll` and the `LaughlessPerfFix` files. Nothing else was changed.
+
+**After a game update:** each fix checks the game's code before touching it. If the code has changed, that fix stays off, says so
+in the log, and the game runs as it would without it.
+
 ## Is it safe for my saves?
 
-* The game's own code still writes every record; the fix only runs it on several threads and puts the pieces together in order.
-* The first three big saves on each game version are compared in full with the game's own output. After that, samples of every save are.
-* If anything ever differed, the game would get its own bytes and the save fixes would switch themselves off. In testing, nothing
-  differed except where an error was put in on purpose, and the game still got the right bytes each time.
-* The sample check alone could miss a single wrong byte. A copy of your saves is a good idea with any mod.
+* The game's own code still makes the bytes of every record. The fix runs that code on several threads, puts the pieces together in
+  order, and since 2.2 uses a record's earlier bytes again when the record has not changed by a single byte.
+* The first three big saves on each game and fix version are compared in full with the game's own output. After that, samples of every save are.
+* If anything ever differed, the game would get its own bytes and the save fixes would switch themselves off.
+* In the tests for 2.2 alone, 127 saves were compared in full with the game's own output: all identical. Errors put in on purpose
+  were caught, and the game still got the right bytes.
+* The limit, said plainly: after the first three saves, a single wrong record could go unnoticed for some saves before the samples
+  meet it. It never happened in testing. A copy of your saves is a good idea with any mod.
 
 ## Works with
 
-* **SCSKiller** (`d3d12.dll`): yes, see below.
+* **SCSKiller** (`d3d12.dll`): yes. You don't need it for this fix, and you don't have to remove it. The author plays with both.
 * **Other mods that use `version.dll`:** not at the same time.
-* **Not tested:** AMD and Intel graphics cards, cards with little memory, Linux/Proton, co-op, HDR, frame generation.
 
-### Together with SCSKiller?
+<details>
+<summary><b>More about SCSKiller</b></summary>
 
-You don't need SCSKiller for this fix, and you don't have to remove it either. They use different files and mostly solve different problems:
+They use different files and mostly solve different problems:
 
 | | SCSKiller | This fix |
 |---|---|---|
 | Shaders needed for the first time | compiles them before you play | does not help |
 | Shaders the game threw away and makes again | not tested | keeps them |
-| Area loading, fish, forests, autosaves, FPS | the stutters were there with it on, see below | this is what it is for |
+| Area loading, fish, forests, autosaves, FPS | the stutters were there with it on | this is what it is for |
 
-* **New here?** Start with this fix alone.
-* **Already using SCSKiller?** Keep it. The main measurements above were made with it present, on both sides.
+* **New here?** Start with this fix alone. The results at the top were measured without SCSKiller.
+* **Already using SCSKiller?** Keep it. Most of the earlier measurements were made with it present, on both sides.
 * **Still a stall when something new appears?** SCSKiller may be worth a try. It is no guarantee: single stalls of up to 160 ms were seen in tests with it
   present, probably because part of the wait is for Windows' own shader cache.
-* **8-12 GB of video memory?** This fix keeps about 450 MB more of it and lets go by itself when less than 1 GB is free. You can also set
+* **8-12 GB of video memory?** This fix keeps about 0.5 GB more of it and lets go by itself when less than 1 GB is free. You can also set
   `KeepMemoryPools=0`, but `GpuBatching` then rests too, which costs some FPS. SCSKiller's traversal option should add little: in this game its blocks
   were only used for transfers, which normally sit in RAM (at most about 0.8 GB). Only a 32 GB card was tested.
 
 **SCSKiller's traversal option (`traversal_suballocate=1`) does not compete with this fix.** It makes it cheaper for a game to get memory for graphics. This
 game already manages most of that itself, so the option has little to do here: in a 24-minute session without this fix it served 345 requests, none of them
 for textures or buffers in video memory. The big travel stutters are jobs for the processor (pathfinding tiles, fish, collision), which it does not touch. With the
-option on in every run, the longest frame of the stress test was 157 ms without this fix and 27 ms with it. Leaving it on did no harm that we saw; switching off
+option on in every run, the longest frame of an earlier stress test was 157 ms without this fix and 27 ms with it. Leaving it on did no harm that we saw; switching off
 only that option was not tested.
 
-How much each of them brings on its own has not been compared; one stability session of 9 minutes ran fine without SCSKiller. If you
-measure it, please [share the numbers](../../issues/new/choose).
+</details>
 
 ## Found a hitch?
 
@@ -156,19 +211,39 @@ measure it, please [share the numbers](../../issues/new/choose).
 **before** starting the game: the log then also says which part of the game a long frame was in. Copy the log before you start the
 game again, because each start overwrites it. Then [open an issue](../../issues/new/choose).
 
+## Made with AI, and built so that you can check it
+
+This project is one player's, [VersaceWaterfall](https://github.com/VersaceWaterfall), made with Claude Code. To be plain about it:
+AI agents did the reverse engineering, wrote the code, ran the measurements and wrote this page. The maintainer set the goal and the
+rules, decides what is released, and plays every release.
+
+If that makes you doubt the numbers, good. None of this needs to be taken on trust:
+
+* **Every number here is an on/off comparison that can be repeated.** The switches are in the ini, and the test route, the test driver
+  and the chart tool are in this repository.
+* **Every fix names the game function it changes**, with its address, what the game does there and why the result is the same:
+  [findings.md](docs/findings.md). Someone with a disassembler can check each claim.
+* **Every fix compares the game's code with what it expects before it touches it.** A game update or another mod in the way: that fix
+  stays off.
+* **Saves are compared, not assumed.** See above.
+* **What did not work is written down too:** [what was tried and left out](docs/findings.md#tried-and-left-out), the
+  [problems that are still open](ROADMAP.md), and a faster way to save that had a flaw and was
+  [kept out of this release](experiments/README.md).
+* **All of the source is here.** It builds with one command, and the released DLL is the same, byte for byte, as the one that command makes.
+
+What it cannot tell you is how the fix runs on your PC. It was measured on one.
+
 ## Build it yourself
 
 You need [Zig](https://ziglang.org/) 0.17 and a POSIX shell (Git Bash is fine). No Visual Studio, no libraries.
 
     ZIG=/path/to/zig sh build.sh
 
-That makes `dist/version.dll` and `tests/selftest.exe`. More in [CONTRIBUTING.md](CONTRIBUTING.md).
+That makes `dist/version.dll` and the offline tests. More in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits and licence
 
 * The approach (a `version.dll` that finds, checks and patches engine code in memory, live ini switches, the name cache for saves) comes from
   [Oblivion Remastered Performance Fix](https://github.com/LTSharpe/OblivionRemasteredPerformanceFix) by **LTSharpe**, MIT licence, see
   [LICENSE-OblivionPerfFix.txt](LICENSE-OblivionPerfFix.txt). The code here is new, written for this game's engine version (Unreal Engine 5.8).
-* Made by [VersaceWaterfall](https://github.com/VersaceWaterfall) with Claude Code: AI agents did the analysis, the code and the
-  measurements described here. Please check their work as critically as anyone's.
 * [MIT licence](LICENSE). This is a fan project with no connection to the game's developers. It contains no game files.

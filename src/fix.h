@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <stdint.h>
 
-#define LPF_VERSION "2.1.0"
+#define LPF_VERSION "2.2.0"
 
 namespace lpf {
 
@@ -13,6 +13,8 @@ struct Config {
     volatile LONG saveNameCache = 1;    // convert each engine name to text once per save
     volatile LONG saveReserve = 1;      // size the output buffer up front
     volatile LONG saveParallel = 1;     // write the records of a save on several threads (2 or more = that many helpers)
+    volatile LONG saveReuse = 1;        // records that did not change since the last save get the bytes they got then
+    volatile LONG saveGather = 0;       // experimental: the objects of a save are turned into bytes on several threads (2 = only compare)
     volatile LONG holdAutosaves = 0;    // no automatic save while the player moves fast (changes when the game saves)
     volatile LONG navmeshLinks = 1;     // link streamed navmesh tiles through lists of their border edges
     volatile LONG navmeshSpread = 1;    // attach a streamed piece of navmesh over several frames
@@ -59,6 +61,7 @@ bool FindSites(HMODULE exe, Sites& out, char* why, size_t whyLen);
 bool InstallSaveHooks(const Sites& s, char* why, size_t whyLen);
 void SetVerifyState(const wchar_t* path);  // where the count of verified saves for this game build is kept
 // Each finds and checks all the code it needs before it changes anything; false = nothing of it is active.
+bool InstallGather();                      // SaveGatherParallel; after InstallSaveHooks
 bool InstallHoldAutosaves();
 bool InstallNavmeshFix();
 bool InstallFishFix();

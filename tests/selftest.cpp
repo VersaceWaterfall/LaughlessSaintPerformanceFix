@@ -2,18 +2,22 @@
 // SaveGameToMemory, name writer and memory writer, first untouched, then with the fix. The bytes must be equal.
 // The times here are not the game's (it does more per property); tests/ingame_bench.cpp measures those.
 // Usage: selftest.exe <The_Holy_Fool-Win64-Shipping.exe> <save.sav> <save.marks from tools/marks.py>
-#include "../src/fix.h"
+#include "../src/save.h"
 #include <intrin.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 using namespace lpf;
+namespace lpf {  // test entries of save_gather.cpp and save_parallel.cpp (LPF_SELFTEST)
+extern bool (*g_gatherAdmit)(void* cls, void* fn);
+extern void* g_gatherTest[8];
+extern void (*g_helperInit)();
+}
 
 namespace {
 uint8_t* B;
 int g_fail = 0;
 #define CHECK(c, ...) do { const bool ok_ = (c); printf("%s  ", ok_ ? "  ok  " : " FAIL "); printf(__VA_ARGS__); puts(""); g_fail += !ok_; } while (0)
-template <class T> T& At(void* p, int64_t off) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(p) + off); }
 template <class F> F Fn(uint32_t rva) { return reinterpret_cast<F>(B + rva); }
 
 // ---- a host for the game's code: imports, thread-local storage, an allocator ----
@@ -27,11 +31,18 @@ size_t FakeQuantize(void*, size_t n, uint32_t) { return (n + 15) & ~static_cast<
 
 LONG WINAPI Crash(EXCEPTION_POINTERS* e)
 {
-    printf("crash %08lX at %p (rva %llX), address %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress,
+    static volatile LONG once = 0;
+    if (InterlockedExchange(&once, 1)) { Sleep(2000); ExitProcess(2); }
+    const CONTEXT& c = *e->ContextRecord;
+    printf("crash %08lX at %p (rva %llX), address %p, on %s thread\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress,
            static_cast<unsigned long long>(static_cast<uint8_t*>(e->ExceptionRecord->ExceptionAddress) - B),
-           reinterpret_cast<void*>(e->ExceptionRecord->ExceptionInformation[1]));
-    auto* sp = reinterpret_cast<uint64_t*>(e->ContextRecord->Rsp);
-    for (int i = 0, n = 0; i < 400 && n < 12; ++i) if (sp[i] - reinterpret_cast<uint64_t>(B) - 0x1000 < 0x85C0000) { printf(" stack: rva %llX\n", static_cast<unsigned long long>(sp[i] - reinterpret_cast<uint64_t>(B))); ++n; }
+           reinterpret_cast<void*>(e->ExceptionRecord->ExceptionInformation[1]), GetCurrentThreadId() == g_gameThread ? "the main" : "a helper");
+    printf(" rax %llX rbx %llX rcx %llX rdx %llX rsi %llX rdi %llX r8 %llX r9 %llX r10 %llX r11 %llX\n", c.Rax, c.Rbx, c.Rcx, c.Rdx, c.Rsi, c.Rdi, c.R8, c.R9, c.R10, c.R11);
+    for (int i = 0, n = 0; i < 600 && n < 16; ++i) {
+        uint64_t v = 0; SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(c.Rsp + 8ull * static_cast<unsigned>(i)), &v, 8, &got)) break;
+        if (v - reinterpret_cast<uint64_t>(B) - 0x1000 < 0x85C0000) { printf(" stack+%X: rva %llX\n", i * 8, static_cast<unsigned long long>(v - reinterpret_cast<uint64_t>(B))); ++n; }
+    }
     fflush(stdout); ExitProcess(2);
 }
 
@@ -142,6 +153,323 @@ void MakeMemory(Archive& a, Array* arr, bool loading)
     if (loading) At<int64_t>(&a, 0xA0) = INT64_MAX;
 }
 void MakeProxy(Archive& p, Archive& inner) { memset(&p, 0, sizeof p); Fn<void (*)(void*, void*, bool)>(0x1510D70)(&p, &inner, false); At<void*>(&p, 0x90) = &inner; }
+
+// ---- SaveGatherParallel: the test plays the game's part with stand-in actors and components. The archives, the records, the
+// map and its add and find are the game's own code; what the stand-ins write is made up. ----
+namespace gt {
+using CaptureFn = uint8_t (*)(void*, void*, uint8_t*);
+using AddFn = void* (*)(void*, void*, void**, void*);
+using MergeFn = void* (*)(uint8_t*, uint8_t*, void*);
+using ObjHook = void (*)(void* object, void* archive, uint8_t* third);
+
+struct Obj {                       // an actor or a component: +0 vtable, +10h class, as the game's objects
+    void** vt; void* pad; void* cls;
+    uint32_t seed, state;          // what it writes
+    Obj* comps[3]; int numComps;
+    Obj* meddles; int meddleFrom;  // its "prepare for save" event changes another object, from that round on
+    uint8_t guid[16];
+    bool skip, giveUp, twice, merge, empty; int stopIn, ghostIn;
+};
+void* g_vt[64]; char g_cls[8][16];  // classes: 0 actor, 1 component, 2 not admitted, 3 always changed later, 4 sometimes changed later, 5 writes nothing, 6 as 3 but new in round 5
+uint64_t g_names[48]; int g_numNames;
+volatile LONG g_calls;
+int g_roundNo; bool g_mergeOk; int g_merges;
+volatile LONG g_offThread, g_late; bool g_inGame; LONG g_mode;  // class 2 (not admitted) turned into bytes on a helper / after its turn with setting 1
+uint8_t* g_map; bool g_stopOk = true; int g_stopChecked;  // the map being filled; were its records whole when another save started?
+bool Holds(const Array& a, Obj* o);
+uint8_t* Lookup(uint8_t* map, const uint8_t* guid);
+Obj** g_all; int g_numAll;
+Obj* g_actors[4096];
+
+void Serialize(void* self, void* ar)
+{
+    Obj* o = static_cast<Obj*>(self);
+    InterlockedIncrement(&g_calls);
+    if (o->cls == g_cls[2]) { if (GetCurrentThreadId() != g_gameThread) InterlockedIncrement(&g_offThread); else if (!g_inGame && g_mode == 1) InterlockedIncrement(&g_late); }
+    if (o->empty) return;
+    uint8_t buf[200];
+    uint32_t x = o->seed * 2654435761u ^ o->state * 40503u;
+    const int n = 8 + static_cast<int>(o->seed % 180);
+    for (int i = 0; i < n; ++i) { x = x * 1664525u + 1013904223u; buf[i] = static_cast<uint8_t>(x >> 24); }
+    Write(ar, &o->state, 4);
+    for (int k = 0; k < 3; ++k) { uint64_t nm = g_names[(o->seed + static_cast<uint32_t>(k) * 7 + o->state) % static_cast<uint32_t>(g_numNames)]; Name(ar, &nm); }
+    Write(ar, buf, n);
+}
+
+// The game's two archives for one object, as at 59fe671: on stack memory that is not empty.
+void Open(Archive& mem, Archive& px, Array* bytes)
+{
+    memset(&mem, 0xCC, sizeof mem); memset(&px, 0xCC, sizeof px);
+    Fn<void (*)(void*)>(0x143EC80)(&mem);
+    At<void*>(&mem, 0) = B + 0x86258D0;
+    At<int64_t>(&mem, 0x90) = 0; At<Array*>(&mem, 0x98) = bytes; At<int64_t>(&mem, 0xA0) = 0;
+    Fn<void (*)(void*, uint8_t)>(0x1441A20)(&mem, 1);
+    (*reinterpret_cast<void (***)(void*, uint8_t)>(&mem))[0xF8 / 8](&mem, 0);
+    Fn<void (*)(void*, void*, uint8_t)>(0x1510D70)(&px, &mem, 1);
+    At<uint8_t>(&px, 0x2B) |= 0x40; At<uint8_t>(&px, 0x2A) |= 4;
+}
+void Close(Archive& mem, Archive& px) { Fn<void (*)(void*)>(0x1511430)(&px); Fn<void (*)(void*)>(0x143EFC0)(&mem); }
+void Alloc(Array* a, int32_t bytes) { reinterpret_cast<int32_t (*)(uint32_t, uint32_t, int32_t, void*, int32_t*, int32_t*)>(g_sites.grow)(1, 1, bytes, a, &a->num, &a->max); }
+
+// Stands in for the game's function that fills a record (59fe3e0); the two calls it leaves to the hooks are the ones the fix redirects.
+uint8_t Capture(void*, void* actor, uint8_t* rec)
+{
+    Obj* a = static_cast<Obj*>(actor);
+    if (a->giveUp) return 0;
+    const bool was = g_inGame; g_inGame = true;
+    memcpy(rec, a->guid, 16);
+    if (a->meddles && g_roundNo >= a->meddleFrom) ++a->meddles->state;  // the actor's event
+    if (a->stopIn == g_roundNo) {                                       // ... or it starts another save, which reads the records
+        StopGather();
+        for (int i = 0; g_actors[i] != a; ++i) {  // the actors before this one: their records are in the map by now
+            Obj* o = g_actors[i];
+            uint8_t* r = o->cls == g_cls[0] ? Lookup(g_map, o->guid) : nullptr;  // (class 0: nothing changes them in between)
+            if (!r) continue;
+            ++g_stopChecked;
+            const Array& comps = At<Array>(r, 0xC0);
+            bool ok = Holds(At<Array>(r, 0xD0), o) && comps.num == o->numComps;
+            for (int k = 0; ok && k < o->numComps; ++k) ok = Holds(At<Array>(comps.data + k * 0x18, 8), o->comps[k]);
+            g_stopOk = g_stopOk && ok;
+        }
+    }
+    Archive mem, px;
+    Open(mem, px, &At<Array>(rec, 0xD0));
+    reinterpret_cast<ObjHook>(g_gatherTest[3])(a, &px, rec);
+    Array* comps = &At<Array>(rec, 0xC0);
+    if (a->numComps) { Alloc(comps, a->numComps * 0x18); comps->num = 0; comps->max = a->numComps; }
+    for (int i = 0; i < a->numComps; ++i) {
+        Obj* c = a->comps[i];
+        if (c->meddles && g_roundNo >= c->meddleFrom) ++c->meddles->state;
+        if (c->stopIn == g_roundNo) StopGather();                       // (the actor's own bytes may have been left for later by now)
+        Array temp = {};
+        Archive m2, p2;
+        Open(m2, p2, &temp);
+        reinterpret_cast<ObjHook>(g_gatherTest[4])(c, &p2, reinterpret_cast<uint8_t*>(comps));
+        uint8_t* el = comps->data + static_cast<int64_t>(comps->num++) * 0x18;  // the new element, as at 59fea23
+        At<uint64_t>(el, 0) = g_names[c->seed % static_cast<uint32_t>(g_numNames)];
+        Array* to = &At<Array>(el, 8); *to = {};
+        if (temp.num) { Alloc(to, temp.num); memcpy(to->data, temp.data, static_cast<size_t>(temp.num)); }
+        Close(m2, p2);
+        if (temp.data) reinterpret_cast<void (*)(void*)>(g_sites.free)(temp.data);
+    }
+    Close(mem, px);
+    g_inGame = was;
+    return 1;
+}
+
+bool Holds(const Array& a, Obj* o)  // the bytes are what the object writes right now
+{
+    Array now = {}; Archive mem, px;
+    Open(mem, px, &now);
+    const bool was = g_inGame; g_inGame = true;
+    Serialize(o, &px); InterlockedDecrement(&g_calls);
+    g_inGame = was;
+    Close(mem, px);
+    const bool same = now.num == a.num && (!now.num || !memcmp(now.data, a.data, static_cast<size_t>(now.num)));
+    if (now.data) reinterpret_cast<void (*)(void*)>(g_sites.free)(now.data);
+    return same;
+}
+void* Merge(uint8_t*, uint8_t* rec, void* actor)  // stands in for 5a1b670: it reads the new record, which must be whole by now
+{
+    Obj* a = static_cast<Obj*>(actor);
+    const Array& comps = At<Array>(rec, 0xC0);
+    bool ok = Holds(At<Array>(rec, 0xD0), a) && comps.num == a->numComps;
+    for (int i = 0; ok && i < a->numComps; ++i) ok = Holds(At<Array>(comps.data + i * 0x18, 8), a->comps[i]);
+    g_mergeOk = g_mergeOk && ok; ++g_merges;
+    return nullptr;
+}
+
+uint8_t* Lookup(uint8_t* map, const uint8_t* guid)
+{
+    const int32_t i = Fn<int32_t (*)(void*, uint32_t, const void*)>(0x59E54F0)(map, Fn<uint32_t (*)(const void*, uint32_t)>(0x130D020)(guid, 16), guid);
+    return i < 0 ? nullptr : At<uint8_t*>(map, 0) + static_cast<int64_t>(i) * 0x100 + 0x10;
+}
+bool SameBytes(const Array& x, const Array& y) { return x.num == y.num && (!x.num || !memcmp(x.data, y.data, static_cast<size_t>(x.num))); }
+bool SameRecord(uint8_t* x, uint8_t* y)
+{
+    if (!x || !y) return x == y;
+    const Array &cx = At<Array>(x, 0xC0), &cy = At<Array>(y, 0xC0);
+    bool same = SameBytes(At<Array>(x, 0xD0), At<Array>(y, 0xD0)) && cx.num == cy.num;
+    for (int i = 0; same && i < cx.num; ++i) same = At<uint64_t>(cx.data + i * 0x18, 0) == At<uint64_t>(cy.data + i * 0x18, 0) && SameBytes(At<Array>(cx.data + i * 0x18, 8), At<Array>(cy.data + i * 0x18, 8));
+    return same;
+}
+
+// Stands in for the loop of the game's collecting function (5a40816 and on): a new record, fill, maybe merge, add, the record goes.
+void Collect(uint8_t* map, Obj** actors, int n, LONG mode)
+{
+    g_cfg.saveGather = mode; g_map = map; g_mode = mode;
+    InterlockedExchange(&g_active, static_cast<LONG>(GetCurrentThreadId()));  // as the hook of the collecting function does
+    BeginGather();
+    for (int i = 0; i < n; ++i) {
+        Obj* a = actors[i];
+        const uint32_t was = a->state;
+        for (int rep = 0; rep < (a->twice ? 2 : 1); ++rep) {
+            if (rep) a->state += 7;
+            alignas(16) uint8_t rec[0xE0];
+            Fn<void* (*)(void*)>(0x59E93E0)(rec);
+            const uint8_t ok = reinterpret_cast<CaptureFn>(g_gatherTest[0])(nullptr, a, rec);
+            if (ok && !a->skip) {
+                if (a->merge) reinterpret_cast<MergeFn>(g_gatherTest[1])(nullptr, rec, a);
+                void* args[2] = {a->guid, rec}; alignas(16) uint8_t result[32];
+                reinterpret_cast<AddFn>(g_gatherTest[2])(map, result, args, nullptr);
+                if (a->ghostIn == g_roundNo) {
+                    // Something the hooks do not see puts another record in its place, made when the actor was in another state.
+                    alignas(16) uint8_t other[0xE0];
+                    Fn<void* (*)(void*)>(0x59E93E0)(other);
+                    a->state += 3; Capture(nullptr, a, other); a->state -= 3;
+                    void* args2[2] = {a->guid, other};
+                    Fn<AddFn>(0x59E4510)(map, result, args2, nullptr);
+                    Fn<void (*)(void*)>(0x59EAC50)(other);
+                }
+            }
+            Fn<void (*)(void*)>(0x59EAC50)(rec);
+        }
+        if (a->twice) a->state = was + 7;
+    }
+    EndGather();
+    InterlockedExchange(&g_active, 0);
+}
+
+uint32_t g_rng = 12345;
+uint32_t Rnd() { g_rng = g_rng * 1664525u + 1013904223u; return g_rng >> 8; }
+Obj* New(int cls)
+{
+    static uint32_t count = 0;
+    Obj* o = static_cast<Obj*>(calloc(1, sizeof(Obj)));
+    o->vt = g_vt; o->cls = g_cls[cls]; o->seed = Rnd(); o->state = Rnd() & 0xFFFF; o->stopIn = o->ghostIn = -1; o->empty = cls == 5;
+    ++count; memcpy(o->guid, &count, 4); memcpy(o->guid + 4, &o->seed, 4); memcpy(o->guid + 8, "LPFtest!", 8);
+    g_all = static_cast<Obj**>(realloc(g_all, (static_cast<size_t>(g_numAll) + 1) * sizeof(Obj*))); g_all[g_numAll++] = o;
+    return o;
+}
+
+void Test()
+{
+    puts("-- collecting on several threads (SaveGatherParallel), with stand-in objects");
+    CHECK(InstallGather(), "the five places in the game's code are found and redirected");
+    {   // what was written there
+        uint8_t* call = static_cast<uint8_t*>(g_gatherTest[7]);
+        uint8_t* stub = Rip(call, 1, 5);
+        void* to; memcpy(&to, stub + 9, 8);
+        CHECK(call[0] == 0xE8 && call[5] == 0x90 && !memcmp(stub, "\x4C\x8B\xC7\xFF\x25\0\0\0\0", 9) && to == g_gatherTest[3], "the actor's Serialize call goes through mov r8,rdi to the hook");
+    }
+    {   // the redirect of an indirect call, run for real on made-up code near the game's
+        static const uint8_t viaRdi[] = {0x57, 0x48, 0x83, 0xEC, 0x20, 0x49, 0x8B, 0xF8, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0xC8, 0, 0, 0, 0x48, 0x83, 0xC4, 0x20, 0x5F, 0xC3};
+        static const uint8_t viaR14[] = {0x41, 0x56, 0x48, 0x83, 0xEC, 0x20, 0x4D, 0x8B, 0xF0, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0xC8, 0, 0, 0, 0x48, 0x83, 0xC4, 0x20, 0x41, 0x5E, 0xC3};
+        uint8_t* page = nullptr;
+        for (uint8_t* p = B + g_sites.imageSize + 0x400000; !page && p < B + g_sites.imageSize + 0x4000000; p += 0x10000)
+            page = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(p) & ~static_cast<uintptr_t>(0xFFFF)), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+        static void* got[4]; static int plain;
+        using Three = void (*)(void*, void*, void*);
+        bool ok = page != nullptr;
+        if (ok) {
+            memcpy(page, viaRdi, sizeof viaRdi); memcpy(page + 64, viaR14, sizeof viaR14);
+            static void* vt[64]; vt[0xC8 / 8] = reinterpret_cast<void*>(+[](void*, void*) { ++plain; });
+            void* obj[1] = {vt}; int ar = 0, third = 0;
+            reinterpret_cast<Three>(page)(obj, &ar, &third); reinterpret_cast<Three>(page + 64)(obj, &ar, &third);
+            const Three hook = +[](void* o, void* a, void* t) { got[0] = o; got[1] = a; got[2] = t; got[3] = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(got[3]) + 1); };
+            static const uint8_t rdi[] = {0x4C, 0x8B, 0xC7}, r14[] = {0x4D, 0x8B, 0xC6};
+            ok = plain == 2 && RedirectIndirect(page + 11, rdi, 3, reinterpret_cast<void*>(hook));
+            reinterpret_cast<Three>(page)(obj, &ar, &third);
+            ok = ok && got[0] == obj && got[1] == &ar && got[2] == &third && got[3] == reinterpret_cast<void*>(1);
+            got[2] = nullptr;
+            ok = ok && RedirectIndirect(page + 64 + 12, r14, 3, reinterpret_cast<void*>(hook));
+            reinterpret_cast<Three>(page + 64)(obj, &ar, &third);
+            ok = ok && got[0] == obj && got[1] == &ar && got[2] == &third && got[3] == reinterpret_cast<void*>(2) && plain == 2;
+        }
+        CHECK(ok, "a redirected call hands over the object, the archive and the record (from rdi and from r14)");
+    }
+    *static_cast<CaptureFn*>(g_gatherTest[5]) = &Capture; *static_cast<MergeFn*>(g_gatherTest[6]) = &Merge;
+    g_gatherAdmit = +[](void* cls, void*) { return cls != static_cast<void*>(g_cls[2]); };
+    static void** tls = reinterpret_cast<void**>(__readgsqword(0x58));
+    g_helperInit = +[] { __writegsqword(0x58, reinterpret_cast<uint64_t>(tls)); };
+    for (auto& v : g_vt) v = reinterpret_cast<void*>(&Trap);
+    g_vt[0xC8 / 8] = reinterpret_cast<void*>(&Serialize);
+    for (int i = 0; i < g_numMarks && g_numNames < 48; ++i) if (g_marks[i].kind == 1) {
+        bool have = false; for (int k = 0; k < g_numNames; ++k) have = have || g_names[k] == g_marks[i].name;
+        if (!have) g_names[g_numNames++] = g_marks[i].name;
+    }
+
+    // The world: 3,000 actors with up to three components. Some objects are changed by the event of an actor that comes later.
+    Obj** actors = g_actors; int n = 0;
+    auto add = [&](int cls) { Obj* a = New(cls); a->numComps = static_cast<int>(Rnd() % 4); for (int i = 0; i < a->numComps; ++i) a->comps[i] = New(Rnd() % 9 ? 1 : 5); return actors[n++] = a; };
+    for (int i = 0; i < 3000; ++i) {
+        const uint32_t r = Rnd() % 100;
+        Obj* a = add(r < 60 ? 0 : r < 75 ? 2 : r < 85 ? 3 : r < 97 ? 4 : 5);
+        if (i > 50 && Rnd() % 10 == 0) {  // its event changes an actor from before: every round for class 3, from round 9 on for a fifth of class 4
+            Obj* x = actors[Rnd() % static_cast<uint32_t>(n - 1)];
+            if (x->cls == g_cls[3]) { a->meddles = x; a->meddleFrom = 0; }
+            if (x->cls == g_cls[4] && Rnd() % 5 == 0) { a->meddles = x; a->meddleFrom = 9; }
+        }
+        if (i % 97 == 5) a->skip = true;
+        if (i % 97 == 6) a->giveUp = true;
+        if (i % 97 == 7) a->twice = true;
+        if (i % 211 == 8) a->merge = true;
+    }
+    for (int i = 0; i < n; ++i) if (actors[i]->cls == g_cls[3] && !actors[i]->twice) {  // every actor of class 3 is changed by a later one
+        const int k = i + 1 + static_cast<int>(Rnd() % 20);
+        Obj* y = actors[k < n ? k : n - 1];
+        if (y != actors[i] && !y->meddles) { y->meddles = actors[i]; y->meddleFrom = 0; }
+    }
+    actors[1500]->stopIn = 6;  // in round 6 an actor starts another save in the middle of this one; in 7 and 8 a component does
+    for (int round = 7, i = 1200; round <= 8; ++round, i += 400) {
+        while (actors[i]->cls != g_cls[0] || actors[i]->numComps < 2 || actors[i]->twice || actors[i]->merge || actors[i]->skip) ++i;
+        actors[i]->comps[1]->stopIn = round;
+    }
+    for (int i = 100, k = 0; k < 30; ++i) if (actors[i]->cls == g_cls[0] && !actors[i]->twice && !actors[i]->merge && !actors[i]->skip && !actors[i]->giveUp) { actors[i]->ghostIn = 15; ++k; }
+
+    alignas(16) static uint8_t maps[2][0x50];
+    for (auto& m : maps) { At<int32_t>(m, 0x2C) = 0x80; At<int32_t>(m, 0x30) = -1; }
+    uint32_t* saved = nullptr;
+    int wrongEarly = 0, wrongLate = 0, wrongOther = 0, caughtIn = -1, moved = 0, threads = 0, both = 0, differ = 0, dropped = 0, early = 0, stoppedMoved = -1;
+    bool sameAlways = true, compareOnlyOk = true;
+    double ms[2] = {};
+    g_mergeOk = true;
+    for (g_roundNo = 0; g_roundNo < 16; ++g_roundNo) {
+        const LONG mode = g_roundNo < 2 ? 2 : 1;  // two rounds that only compare, then for real
+        for (int k = 0; k < 40; ++k) g_all[Rnd() % static_cast<uint32_t>(g_numAll)]->state += 1 + Rnd() % 5;  // the world goes on
+        for (int k = 0; k < 25 && n < 4096; ++k) add(Rnd() % 3 ? 0 : 4);
+        if (g_roundNo == 4) for (int k = 0; k < 40; ++k) { Obj* x = add(6); Obj* y = add(0); y->meddles = x; y->meddleFrom = 0; }
+        saved = static_cast<uint32_t*>(realloc(saved, static_cast<size_t>(g_numAll) * 4));
+        for (int i = 0; i < g_numAll; ++i) saved[i] = g_all[i]->state;
+        int64_t t = Now();
+        Collect(maps[0], actors, n, 0);                    // the game's own way
+        ms[0] += TicksToMs(Now() - t);
+        for (int i = 0; i < g_numAll; ++i) g_all[i]->state = saved[i];
+        t = Now();
+        Collect(maps[1], actors, n, mode);                 // the same world again, with the fix
+        ms[1] += TicksToMs(Now() - t);
+        const GatherStats& g = LastGather();
+        int wrong = 0, wrong4 = 0;
+        for (int i = 0; i < n; ++i) {
+            uint8_t *x = Lookup(maps[0], actors[i]->guid), *y = Lookup(maps[1], actors[i]->guid);
+            const bool expected = !actors[i]->skip && !actors[i]->giveUp;
+            if ((x != nullptr) != expected || !SameRecord(x, y)) { ++wrong; wrong4 += actors[i]->cls == g_cls[4] && x && y; }
+        }
+        both += g.equal + g.differ; differ += g.differ;
+        if (mode == 2) compareOnlyOk = compareOnlyOk && !wrong && !g.moved && g.equal > 5000 && g.differ > 100;
+        else {
+            if (g_roundNo < 9) wrongEarly += wrong; else { wrongLate += wrong4; wrongOther += wrong - wrong4; }
+            if (g_roundNo >= 9 && caughtIn < 0 && wrong4 == 0 && wrongLate) caughtIn = g_roundNo;
+            if (caughtIn >= 0 && wrong) sameAlways = false;
+            moved += g.moved; dropped += g.dropped; early += g.early;
+            if (g.threads > threads) threads = g.threads;
+            if (g_roundNo == 6) stoppedMoved = g.moved;
+        }
+    }
+    CHECK(compareOnlyOk, "setting 2: everything done both ways and compared, nothing moved, records as the game's own");
+    CHECK(wrongEarly == 0 && moved > 20000 && threads > 1, "setting 1, rounds 3-9, with a new class in round 5 that a later event always changes: every record as the game's own; %d objects turned into bytes by up to %d threads", moved, threads);
+    CHECK(differ > 0 && both > 0, "objects that a later event changes are noticed (%d of %d done both ways) and their class stays with the game", differ, both);
+    CHECK(g_mergeOk && g_merges > 0 && early > 0, "a record the game merges is whole at that moment (%d merges, %d objects done at once for them)", g_merges, early);
+    CHECK(!g_offThread && !g_late, "a class that is not admitted never leaves the game thread, and with setting 1 never its turn (%ld, %ld)", g_offThread, g_late);
+    CHECK(dropped > 0, "records the game did not keep, or replaced in the same round, are left alone (%d jobs)", dropped);
+    CHECK(stoppedMoved > 0 && g_stopOk && g_stopChecked > 1000, "another save starting in the middle (rounds 7-9) finds every record whole (%d records looked at)", g_stopChecked);
+    CHECK(wrongOther == 0 && sameAlways && caughtIn >= 0, "an effect that only starts in round 10, on a fifth of one class, is caught; no other record differs, also not the 30 that something else replaced in round 16");
+    printf("        ... it went unnoticed for %d record(s) of that class until the one-in-32 check met it%s\n", wrongLate,
+           caughtIn < 0 ? " (NOT caught within these rounds)" : "; from then on that class stays with the game");
+    printf("        16 rounds of %d actors: the game's own way %.0f ms, with the fix %.0f ms (stand-in objects: says nothing about the game)\n", n, ms[0], ms[1]);
+    g_cfg.saveGather = 0;
+}
+}  // namespace gt
 
 }  // namespace
 
@@ -262,6 +590,7 @@ int main(int argc, char** argv)
         one("another kind of archive", [](Archive& w, Archive&) { At<void*>(&w, 0) = otherVt; });
         g_objVt[0xC8 / 8] = reinterpret_cast<void*>(&ReplaySerialize);
     }
+    gt::Test();
     puts("-- a wrong save must be caught");
     {
         Set(1, 1, 2);

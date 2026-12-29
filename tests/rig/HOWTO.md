@@ -21,6 +21,7 @@ Exit code 75 or 76 = not started, because another run or a game is still there.
 
 | script | what | about |
 |---|---|---|
+| `ride` | **normal play: across the whole map at mount speed with the game's autosaves. The numbers and the chart at the top of the README** | 8 min |
 | `route`, `route_prof` | a real route at mount speed, 850 uu/s | 96 s |
 | `fast`, `fast_prof` | the same at 2500 uu/s | 50 s |
 | `tour`, `tour_prof` | across the map at 5000 uu/s: this is where the big hitches show | 112 s |
@@ -31,6 +32,7 @@ Exit code 75 or 76 = not started, because another run or a game is still there.
 
 Commands, one per line, `#` starts a comment: `menu` wait for the main menu; `load SAVE`; `nosave` no autosaves; `calm` the weather stays; `time 1200` time of day 0-2400; `wait SEC`; `go X,Y,Z|route` jump and wait for loading;
 `fly SPEED route|X,Y,Z X,Y,Z ...`; `still SEC`; `cvar NAME=VALUE`; `fix Section.Name=VALUE` a setting of the fix, live; `begin NAME` / `end` a measured section; `profile on [PERIOD_US] [WORKERS_EVERY_N]` / `profile off`;
+`autosave` the game's own autosave, now; `shot NAME [N]` a picture of the window (`tools/charts.py png` reads it); `dilate 0.0001` stop the world for pictures;
 `dump cvars|objects|sdk NAME`; `call CLASS FUNCTION [number]`; `res 2880x1620w`; `window` log the size; `quit` always last.
 
 ## Read the results
@@ -40,6 +42,8 @@ Commands, one per line, `#` starts a comment: `menu` wait for the main menu; `lo
     python tests/rig/analyse.py RUN --sections A1 B1 B2 A2  sections of one run
     python tests/rig/analyse.py RUN --hitch worst           call tree of one frame (profiled runs)
     python tests/rig/analyse.py RUN --hot                   functions, ordinary against long frames
+
+    python tools/charts.py frametimes out.png ride "Title" "Subtitle" OFF_RUN ON_RUN   the README's chart from two runs (needs numpy and Pillow)
 
 Functions show as addresses. If you have names, put them into `symbols.tsv` in the main folder (`address in hex<TAB>name`) or use `--symbols FILE`; that file stays out of the repository.
 *Stutter ms* = the sum of everything above 1.5 times the median. *1 % low* = average of the longest 1 % of the frames, as FPS.

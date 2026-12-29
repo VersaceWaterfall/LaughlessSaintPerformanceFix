@@ -58,6 +58,7 @@ struct Setting { const wchar_t* section; const wchar_t* name; volatile LONG* val
 const Setting g_settings[] = {
     {L"Fixes", L"SaveNameCache", &g_cfg.saveNameCache},   {L"Fixes", L"SaveReserve", &g_cfg.saveReserve},
     {L"Fixes", L"SaveParallel", &g_cfg.saveParallel},     {L"Fixes", L"NavmeshLinks", &g_cfg.navmeshLinks},
+    {L"Fixes", L"SaveReuse", &g_cfg.saveReuse},             {L"Experimental", L"SaveGatherParallel", &g_cfg.saveGather},
     {L"Fixes", L"NavmeshSpread", &g_cfg.navmeshSpread},   {L"Fixes", L"SpreadFish", &g_cfg.spreadFish},
     {L"Fixes", L"CollisionInSteps", &g_cfg.collisionInSteps}, {L"Fixes", L"KeepPipelines", &g_cfg.keepPipelines},
     {L"Fixes", L"SunShadowCache", &g_cfg.sunShadowCache}, {L"Fixes", L"GpuBatching", &g_cfg.gpuBatching},
@@ -117,8 +118,16 @@ void Start(HMODULE self)
     SetVerifyState(path);
     if (!found) Log("[save] NOT installed, the game runs as it is: %s. (Was the game updated? The fix then needs an update too.)", why);
     else if (!InstallSaveHooks(g_sites, why, sizeof why)) Log("[save] NOT installed: %s", why);
-    else Log("[save] installed: SaveNameCache %ld, SaveReserve %ld, SaveParallel %ld, VerifySaves %ld",
-             g_cfg.saveNameCache, g_cfg.saveReserve, g_cfg.saveParallel, g_cfg.verifySaves);
+    else {
+        Log("[save] installed: SaveNameCache %ld, SaveReserve %ld, SaveParallel %ld, SaveReuse %ld, VerifySaves %ld",
+            g_cfg.saveNameCache, g_cfg.saveReserve, g_cfg.saveParallel, g_cfg.saveReuse, g_cfg.verifySaves);
+#ifdef LPF_RIG
+        // Experimental, test rig only (see save_gather.cpp): the game's code for collecting is only touched if the ini asks for
+        // it when the game starts. A released version.dll never does.
+        if (g_cfg.saveGather)
+            Log(InstallGather() ? "[save] installed: SaveGatherParallel %ld (experimental)" : "[save] SaveGatherParallel NOT installed (%ld)", g_cfg.saveGather);
+#endif
+    }
     if (found) {
         // Independent of each other: one that does not recognise the game's code leaves it alone and says so.
         InstallPsoFix();
