@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <stdint.h>
 
-#define LPF_VERSION "2.0.0"
+#define LPF_VERSION "2.1.0"
 
 namespace lpf {
 
@@ -18,6 +18,7 @@ struct Config {
     volatile LONG navmeshSpread = 1;    // attach a streamed piece of navmesh over several frames
     volatile LONG spreadFish = 1;       // add and remove the fish of a water over many frames
     volatile LONG collisionInSteps = 1; // bodies of big instanced meshes made and removed over several frames
+    volatile LONG spreadNpcs = 1;       // new NPCs one step at a time
     volatile LONG keepPipelines = 1;    // finished graphics pipelines are never dropped (read at start-up)
     volatile LONG sunShadowCache = 1;   // the sun turns in small steps and keeps its shadow map in between
     volatile LONG gpuBatching = 1;      // command lists in larger batches, part of the ray tracing work on the compute queue
@@ -62,6 +63,7 @@ bool InstallHoldAutosaves();
 bool InstallNavmeshFix();
 bool InstallFishFix();
 bool InstallCollisionFix();
+bool InstallNpcFix();
 bool InstallPsoFix();
 bool InstallGpuFix();
 bool InstallStreamingCrashGuard();

@@ -61,7 +61,7 @@ const Setting g_settings[] = {
     {L"Fixes", L"NavmeshSpread", &g_cfg.navmeshSpread},   {L"Fixes", L"SpreadFish", &g_cfg.spreadFish},
     {L"Fixes", L"CollisionInSteps", &g_cfg.collisionInSteps}, {L"Fixes", L"KeepPipelines", &g_cfg.keepPipelines},
     {L"Fixes", L"SunShadowCache", &g_cfg.sunShadowCache}, {L"Fixes", L"GpuBatching", &g_cfg.gpuBatching},
-    {L"Fixes", L"KeepMemoryPools", &g_cfg.keepMemoryPools},
+    {L"Fixes", L"KeepMemoryPools", &g_cfg.keepMemoryPools}, {L"Fixes", L"SpreadNPCs", &g_cfg.spreadNpcs},
     {L"Optional", L"HoldAutosaves", &g_cfg.holdAutosaves}, {L"Optional", L"SmallLookChanges", &g_cfg.smallLookChanges},
     {L"Safety", L"StreamingCrashGuard", &g_cfg.streamingCrashGuard},
     {L"Safety", L"VerifySaves", &g_cfg.verifySaves},      {L"Log", L"HitchLogMs", &g_cfg.hitchLogMs},
@@ -125,6 +125,7 @@ void Start(HMODULE self)
         if (!InstallNavmeshFix()) Log("[navmesh] NOT installed");
         if (!InstallCollisionFix()) Log("[collision] NOT installed");
         Log(InstallFishFix() ? "[fish] installed: SpreadFish %ld" : "[fish] NOT installed", g_cfg.spreadFish);
+        if (!InstallNpcFix()) Log("[npc] NOT installed");
         if (!InstallGpuFix()) Log("[gpu] NOT installed");
         if (!InstallStreamingCrashGuard()) Log("[streaming] NOT installed");
         if (!InstallHoldAutosaves()) Log("[autosave] HoldAutosaves is not available");

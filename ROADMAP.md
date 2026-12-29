@@ -17,8 +17,9 @@ Ordered by how much a player would notice. Take anything; say so in an issue fir
    * Saves for a level change and saves by hand write the file inside the frame, about 37 ms more.
 5. **The first use of a shader, up to 160 ms, rare.** A pipeline that is needed for the first time can meet Windows' shader cache while it writes its journal to disk, and waits. Seen in tests as single frames of 31, 123 and 160 ms.
    Ideas: make these pipelines earlier (the game's own precaching is on but misses some), or keep the cache's writing away from moments of drawing. Changing `D3DSCache.dll` itself was judged too risky.
-6. **NPCs near towns, up to 20 ms.** The game starts two NPC spawners in one frame, and an NPC's actor and body usually land in the same frame. A finished module cuts the longest frame there from about 25 to 16-19 ms, but its second check was
-   not completed: [`experiments/fix_npcs.cpp`](experiments/README.md). **The easiest win on this list.**
+6. **Characters near towns: what is left.** `SpreadNPCs` (since 2.1) creates them one at a time: the longest frame there went from 22-28 to 16-20 ms. Open:
+   * It waits three *frames* between two characters. With a 30 fps limit a queue of 4 took 0.57 s instead of 0.1 s. A wait in milliseconds may suit slow PCs better: needs someone who can measure at 30-60 fps.
+   * Not tested in dungeons, interiors, fights and co-op. [Details](docs/findings.md#9-characters-near-towns-fix_npcscpp-since-21).
 7. **Smaller things while travelling:** navmesh detach (6-8 ms), saving the actors of a level that leaves (up to 16 ms; both can fall into one frame), one heavy NPC's body set-up (9-11 ms), many small waits for physics workers.
 8. **The game's own log file** `Saved/StreamingWatchdog.log` is opened, written and closed in the middle of a frame. Usually 0.4 ms, but stalls of 7-33 ms were seen. The console variable `hf.StreamingWatchdog.WriteForensicFile=0` should stop it (read in the code, not tried).
 9. **Hitches nobody has explained.** The old session had single frames of about 150 ms without a save. Two were pipelines made again (fixed); others are open.

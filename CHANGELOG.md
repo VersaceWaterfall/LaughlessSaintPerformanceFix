@@ -1,5 +1,13 @@
 # Changes
 
+## 2.1.0 (29 December 2026)
+
+* New: `SpreadNPCs`. Near a town the game created up to two characters in one frame, each with its body: 10-20 ms. They now come one at a time. Longest frame past a town 22-28 -> 16-20 ms, at mount speed
+  21-22 -> 16-18.5 ms. The same characters; the last of a group is there a fraction of a second later. [Details](docs/findings.md#9-characters-near-towns-fix_npcscpp-since-21).
+
+Checked before release: self-test; 16 on/off laps past towns at two speeds; the same 53 townspeople in four laps; a run limited to 30 fps; a stress run with quick saves and loads. Four whole-map flights: nothing from 2.0 got worse (longest frame 28 -> 23 ms, stutter time -30 %).
+A session of 9 minutes with 29 saves, all compared in full and identical. No crash in any run.
+
 ## 2.0.0 (29 December 2026), first public version
 
 * Travelling: `NavmeshLinks`, `NavmeshSpread`, `SpreadFish`, `CollisionInSteps`, `KeepPipelines`, `KeepMemoryPools`.

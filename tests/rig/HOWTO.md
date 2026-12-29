@@ -27,6 +27,7 @@ Exit code 75 or 76 = not started, because another run or a game is still there.
 | `still` | a village, night and day: average FPS | 66 s |
 | `places` | known busy places, 12 s each | 94 s |
 | `ab` | pattern for A-B-B-A in one session | 180 s |
+| `npc_town`, `npc_mid` | `SpreadNPCs` off/on/on/off past a town at 5000 uu/s, and off/on/off/on past a village at mount speed (both profiled) | 140 s, 180 s |
 
 Commands, one per line, `#` starts a comment: `menu` wait for the main menu; `load SAVE`; `nosave` no autosaves; `calm` the weather stays; `time 1200` time of day 0-2400; `wait SEC`; `go X,Y,Z|route` jump and wait for loading;
 `fly SPEED route|X,Y,Z X,Y,Z ...`; `still SEC`; `cvar NAME=VALUE`; `fix Section.Name=VALUE` a setting of the fix, live; `begin NAME` / `end` a measured section; `profile on [PERIOD_US] [WORKERS_EVERY_N]` / `profile off`;

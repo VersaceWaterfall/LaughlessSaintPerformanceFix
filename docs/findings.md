@@ -144,6 +144,42 @@ Access violation at `3116a56`. Seen after flights and teleports, never on the or
 
 **Fix.** The call at `3116a45` goes through a check whether the texture still is in the engine's object table; if not, the code continues as for an empty entry. With it 3 of 3 runs finished all 8 rounds; the log counted 3 catches.
 
+## 9. Characters near towns (`fix_npcs.cpp`, since 2.1)
+
+**Cause.** The game's performance manager keeps a queue of NPC spawners that have come into range, nearest first, and starts up to two of them per frame (`hf.PerfManager.MaxSpawnsPerFrame`; queue function
+`6115240`, called from the manager's tick `6128af0`). One character costs the game thread 3-5 ms for the actor and 4-6 ms for its body, clothes and first pose. The body is built when the character's data is
+reported as loaded, and with the data already in memory that report comes in the same frame. So one frame can hold two actors and two bodies: 10-20 ms, for several frames in a row.
+
+**Fix.** One spawner per frame, then three frames of rest. While the spawner runs, "your data is loaded" messages are set to arrive one frame later (`s.StreamableDelegateDelayFrames` plus one, only for that call), so the
+body is built in the frame after the actor. The queue stays the game's own: same order, same checks before each spawn. With more than 12 waiting, as after a jump across the map, there is no rest. Code that asks
+for a certain character (quests, dialogue: `hf.PerfManager.SpawnOnLookup`, `61276f0`) calls the spawn function itself and is not slowed down.
+
+**Measured** with everything else on, off and on alternating inside each session (A-B-B-A and B-A-A-B):
+
+| | off | on |
+|---|---|---|
+| past a town at 5000 uu/s: longest frame, 4 laps each | 21.6-27.8 ms | 16.2-20.0 ms |
+| 99.9 % of frames below | 18.2-20.5 ms | 14.0-16.3 ms |
+| frames over 16.7 ms per lap | 6-9 | 0-2 |
+| frames 6 ms over the median caused by the game thread, per lap | 27-34 | 7-13 |
+| at 850 uu/s: longest frame, 4 laps each | 20.7-21.8 ms | 15.9-18.5 ms |
+| frames over 16.7 ms per lap | 3-4 | 0-2 |
+
+An earlier build gave the same picture in another 16 laps (24.0-25.5 -> 16.2-19.3 ms and 21.2-27.8 -> 15.4-18.8 ms). Average FPS does not change: the same work, spread out. What is left in the "on" laps is mostly
+other work: saving the actors of a level that leaves, navmesh detach, and once a character's body together with a loading step (the 20.0 ms frame). On the whole-map flight (two runs each, alternating): longest frame 27.5-28.4 -> 23.3-23.5 ms,
+frames over 16.7 ms 9-10 -> 3-4, 1 % low 81 -> 89 fps, stutter time 890-921 -> 615-644 ms, average 181-182 fps on both sides.
+
+**The price.** The last character of a group comes later. A group of 8 was complete after 0.22-0.29 s instead of 0.06-0.09 s at about 165 fps. The wait counts frames, so it grows at low FPS: with a 30 fps limit
+a queue of 4 took 0.57 s instead of about 0.1 s. Seen as a whole it mattered less there: the village's 8-9 characters were complete 1.2 s after the first one with the fix and 1.0 s without, because the game itself
+puts spawners into the queue in passes a third of a second apart. The nearest character always comes first. On a normal approach characters are created 54-67 m away at the nearest (median 66-83 m). After a jump into a town, 10 characters from 31 m on were complete after 0.36-0.42 s instead of 0.1 s.
+After loading a save the nearest one (7 m away) came first, 44 ms after the world was up, and the first seven were there 1.5 s before the test driver found the player's character ready.
+
+**Same characters?** Four laps of the same flight, off/on/off/on: 53 townspeople each time and the same 615 spawners. Slugs 21/18/17/20 and children 3/1/1/2: these vary in both directions.
+
+**Checked.** A stress run with the fix switched during play, jumps across the map, a quick save, two quick loads, a trip to the menu, the other save and quitting: no crash, both saves identical. A session of 9 minutes with random travel, four loads, three trips to the menu and eight switches changed during play: no crash, 29 saves, each compared in full with the game's own output, all identical. Going to the main menu and closing the game with four spawners still waiting (the frame rate limited to 6 fps to make the queue last): the game's own queue was simply dropped, exit code 0.
+
+**Open.** Dungeons, interiors, fights and co-op were not tested. At low FPS the frame-based wait is longer than it needs to be. `SpreadNPCs=0` switches it off and gives the game's setting its old value back.
+
 ## Tried and left out
 
 | what | result |
@@ -159,6 +195,7 @@ Access violation at `3116a56`. Seen after flights and teleports, never on the or
 | Buffered occlusion queries | slower (+0.14 ms GPU, +0.18 ms frame) |
 | Async compute for sun shadows, HZB, skinning, TSR | no gain |
 | `s.StreamableDelegateDelayFrames=2` for everything | no better than spreading NPCs alone, delays all loading messages |
+| Writing the game's own `StreamingWatchdog.log` on another thread | works (43 lines: 31.6 -> 0.5 ms on the game thread), but a slow line is rare: about 5 in 40 runs. Not worth a hook and a thread |
 | Writing byte arrays in blocks (the Oblivion fix's `SaveBytesBulk`) | this engine version already does it |
 | `s.AsyncLoadingTimeLimit` | leave it alone: the game raises it itself to keep you from falling through ground that is not loaded yet |
 

@@ -1,28 +1,7 @@
 # Not finished, not in the released DLL
 
-Two pieces of work that were stopped half way. Both are for people who build and test themselves. **Copy your saves first.**
-
-## `fix_npcs.cpp`: NPCs come one step at a time (`SpreadNPCs`)
-
-Near a town the game starts up to two waiting NPC spawners per frame, and an NPC's actor (3-5 ms) and body (4-6 ms) usually land in the same frame. The module starts one spawner, rests three frames, and lets the body arrive one frame after the actor.
-
-Measured off against on in one session, with something else using part of the GPU on both sides:
-
-| | off | on |
-|---|---|---|
-| longest frame, 5000 uu/s (8 laps) | 24.0-25.5 ms | 16.2-19.3 ms |
-| longest frame, 850 uu/s (8 laps) | 21.2-27.8 ms | 15.4-18.8 ms |
-| frames over 6 ms above the median caused by the game thread, 5000 uu/s | 9-13 | 0-4 |
-
-Average FPS does not change. The same NPCs appear (54-55 people in each of four laps), but the last of a group come later: a group of 8 after 330 ms instead of 60 at about 100 fps, later still at low FPS.
-
-**State:** built and measured by one worker; the second check was not completed. Not tested: dungeons, fights, co-op. Known wish: when switched off it sets `hf.PerfManager.MaxSpawnsPerFrame` to 2 instead of the value it had before (`CvarText` in `patch.h` can read it).
-
-**To try it:** copy the file to `src/`, then
-
-* `src/fix.h`: in `Config` add `volatile LONG spreadNpcs = 1;`, and below the other declarations `bool InstallNpcFix();`
-* `src/dllmain.cpp`: in `g_settings` add `{L"Fixes", L"SpreadNPCs", &g_cfg.spreadNpcs},`, and in `Start()` before `InstallGpuFix`: `if (!InstallNpcFix()) Log("[npc] NOT installed");`
-* `src/LaughlessPerfFix.ini`: under `[Fixes]` add `SpreadNPCs=1`
+One piece of work that was stopped half way, for people who build and test themselves. **Copy your saves first.**
+(`SpreadNPCs` was here until 2.0 and is part of the DLL since 2.1.)
 
 ## `save-in-background.patch`: write an autosave's records after its frame (`SaveInBackground`)
 

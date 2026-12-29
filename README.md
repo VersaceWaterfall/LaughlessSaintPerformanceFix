@@ -33,6 +33,17 @@ byte what the game itself would have written.
 Another program was using about a quarter of the graphics card during the first three tests, on both sides alike. The graphics
 settings alone, measured without it: **village 137-141 -> 171-174 fps, the route 150-151 -> 181-183 fps**.
 
+**New in 2.1: characters near towns.** With everything else on, `SpreadNPCs` off against on, alternating inside each session:
+
+| | Off | On |
+|---|---|---|
+| Flying past a town, longest frame (4 laps each) | 21.6-27.8 ms | **16.2-20.0 ms** |
+| Frames over 16.7 ms per lap | 6-9 | **0-2** |
+| Past a village at mount speed, longest frame (4 laps each) | 20.7-21.8 ms | **15.9-18.5 ms** |
+
+Average FPS stays the same: it is the same work, spread over more frames. On the whole-map flight it took the longest frame from 28 to 23 ms
+and a third off the remaining stutter time (these runs had the graphics card to themselves, 181 fps on both sides).
+
 ### In real play
 
 | | Before the fix (22 min) | With 2.0 (2 min) |
@@ -62,6 +73,8 @@ in the log, and the game runs as it would without it. Made for the game build wi
 
 * **The first three big saves still stutter.** They are also made the game's own way and compared in full, for your safety.
 * **Later autosaves** are still a small hitch of about 35-58 ms.
+* **Characters near a town** are created one after the other. The last of a group is there a fraction of a second later than before
+  (8 of them after 0.2-0.3 s instead of 0.1 s at high FPS, longer at low FPS). They are made 55 m or more away, the nearest first.
 * **Something new on screen** can still cause a single stall, up to 160 ms in tests, when the game needs a shader for the first time.
 * **Memory:** about 0.4 GB more RAM and 450 MB more video memory. The video memory part switches itself off when less than 1 GB is free.
 * **Loading screens** are not faster.
@@ -78,6 +91,7 @@ The game does several big jobs inside a single frame. The fix makes those jobs c
 | `CollisionInSteps` | makes the collision of a big wood or rock field in one go: three frames of 50-70 ms | takes about a third of a second for it; the area appears once it is complete, as before |
 | `KeepPipelines` | throws graphics pipelines away after a minute or two and remakes them mid-frame, now and then 65-170 ms | keeps them |
 | `KeepMemoryPools` | gives empty video memory back and fetches it again seconds later, 14-20 ms each time | keeps it while enough is free |
+| `SpreadNPCs` | near a town, creates up to two characters per frame, each with its body in the same frame: 10-20 ms | one character at a time, its body one frame after it; the same characters |
 | **More FPS, same picture** | | |
 | `SunShadowCache` | redraws the sun's whole shadow map every frame, because the sun moves a tiny bit every frame | moves the sun in steps of 0.05 degrees and keeps the shadow map in between |
 | `GpuBatching` | hands the graphics card many small lists of work | fewer, larger ones; some ray tracing work runs beside other work |
