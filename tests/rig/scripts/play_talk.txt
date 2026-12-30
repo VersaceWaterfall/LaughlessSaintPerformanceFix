@@ -1,0 +1,166 @@
+# Talking and looting: a dialogue and the autosave after it, a chest, an item on the ground.
+# Three different ones of each. Autosaves stay on.
+menu
+load AutoSave2
+calm
+god 1
+wait 6
+profile on 1000 4
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin talk_open1
+key E 0.15
+wait 3
+end
+wait 0.5
+do pc.TalesComponent IsInDialogue
+ui
+shot talk 1
+begin talk_close1
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 2
+end
+wait 0.5
+begin after_talk1
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 0
+tele sel 500
+approach 130 i
+begin chest_open1
+key E 0.15
+wait 1.5
+end
+wait 0.5
+ui
+shot chest 1
+begin chest_take1
+key R 0.1
+wait 0.8
+end
+wait 0.5
+ui q
+begin chest_close1
+escif
+wait 0.8
+end
+wait 0.5
+back
+nearest ItemPickup 0
+tele sel 500
+approach 110 i
+begin pickup1
+key E 0.15
+wait 1
+end
+wait 0.5
+ui
+shot pickup 1
+back
+back
+friendly 1
+tele sel 600
+approach 150 f
+begin talk_open2
+key E 0.15
+wait 3
+end
+wait 0.5
+do pc.TalesComponent IsInDialogue
+begin talk_close2
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 2
+end
+wait 0.5
+begin after_talk2
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 1
+tele sel 500
+approach 130 i
+begin chest_open2
+key E 0.15
+wait 1.5
+end
+wait 0.5
+ui q
+begin chest_take2
+key R 0.1
+wait 0.8
+end
+wait 0.5
+ui q
+begin chest_close2
+escif
+wait 0.8
+end
+wait 0.5
+back
+nearest ItemPickup 1
+tele sel 500
+approach 110 i
+begin pickup2
+key E 0.15
+wait 1
+end
+wait 0.5
+back
+back
+friendly 2
+tele sel 600
+approach 150 f
+begin talk_open3
+key E 0.15
+wait 3
+end
+wait 0.5
+do pc.TalesComponent IsInDialogue
+begin talk_close3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 2
+end
+wait 0.5
+begin after_talk3
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 2
+tele sel 500
+approach 130 i
+begin chest_open3
+key E 0.15
+wait 1.5
+end
+wait 0.5
+ui q
+begin chest_take3
+key R 0.1
+wait 0.8
+end
+wait 0.5
+ui q
+begin chest_close3
+escif
+wait 0.8
+end
+wait 0.5
+back
+nearest ItemPickup 2
+tele sel 500
+approach 110 i
+begin pickup3
+key E 0.15
+wait 1
+end
+wait 0.5
+back
+back
+gather
+quit

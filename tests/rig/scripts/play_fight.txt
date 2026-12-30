@@ -1,0 +1,128 @@
+# Fights: draw a spell and a blade, three spells, a melee fight against the nearest enemy, and the autosave that the game
+# makes when the fight is over. Three enemies in a row. The character cannot die (god 1). Autosaves stay on.
+menu
+load AutoSave2
+calm
+god 1
+wait 6
+profile on 1000 4
+back
+tele 112891,41840,4617
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+begin draw1
+do pc HFEquipAndWieldFavorite Favorite=mine:Magic_Fireball_2_C
+wait 1.5
+end
+wait 0.5
+begin spell1
+aim 0.3
+tap IA_Attack 0.2
+wait 1.5
+aim 0.3
+tap IA_AltAttack 0.2
+wait 1.5
+aim 0.3
+tap IA_Ability1 0.2
+wait 1.5
+end
+wait 0.5
+shot spell 1
+begin blade1
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+end
+wait 0.5
+begin melee1
+fight 20
+end
+wait 0.5
+shot melee 1
+do HFAutoSaveSubsystem IsInCombat
+begin after_fight1
+untilpeace 20
+wait 10
+end
+wait 0.5
+back
+tele 114783,98346,4858
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+begin draw2
+do pc HFEquipAndWieldFavorite Favorite=mine:Magic_Fireball_2_C
+wait 1.5
+end
+wait 0.5
+begin spell2
+aim 0.3
+tap IA_Attack 0.2
+wait 1.5
+aim 0.3
+tap IA_AltAttack 0.2
+wait 1.5
+aim 0.3
+tap IA_Ability1 0.2
+wait 1.5
+end
+wait 0.5
+begin blade2
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+end
+wait 0.5
+begin melee2
+fight 20
+end
+wait 0.5
+begin after_fight2
+untilpeace 20
+wait 10
+end
+wait 0.5
+back
+tele 111700,57000,5500
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+begin draw3
+do pc HFEquipAndWieldFavorite Favorite=mine:Magic_Fireball_2_C
+wait 1.5
+end
+wait 0.5
+begin spell3
+aim 0.3
+tap IA_Attack 0.2
+wait 1.5
+aim 0.3
+tap IA_AltAttack 0.2
+wait 1.5
+aim 0.3
+tap IA_Ability1 0.2
+wait 1.5
+end
+wait 0.5
+begin blade3
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+end
+wait 0.5
+begin melee3
+fight 20
+end
+wait 0.5
+begin after_fight3
+untilpeace 20
+wait 10
+end
+wait 0.5
+back
+gather
+quit

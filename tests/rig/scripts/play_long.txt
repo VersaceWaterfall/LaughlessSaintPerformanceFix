@@ -1,0 +1,688 @@
+# A long session, about 30 minutes: seven rounds of sprinting, menus, a fight, a dialogue, a chest, a door, fast travel and a
+# weather change, with the game's own autosaves. Shows whether hitches or memory grow with time. Not profiled.
+menu
+load AutoSave2
+god 1
+wait 6
+tele 112891,41840,4617
+wait 2
+begin r1_sprint
+sprint 75 111700,57000,5500 110450,72644,6330
+end
+wait 0.5
+begin r1_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 114783,98346,4858
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r1_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r1_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 1
+tele sel 500
+approach 130 i
+begin r1_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 1
+tele sel 600
+approach 180 i
+begin r1_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r1_travel
+travel 1
+settle 40
+wait 6
+end
+wait 0.5
+begin r1_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r1_still
+wait 45
+end
+wait 0.5
+tele 87536,84174,16771
+wait 2
+begin r2_sprint
+sprint 75 82000,85500,16900 76669,86879,17120
+end
+wait 0.5
+begin r2_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 111700,57000,5500
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r2_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r2_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 2
+tele sel 500
+approach 130 i
+begin r2_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 2
+tele sel 600
+approach 180 i
+begin r2_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r2_travel
+travel 2
+settle 40
+wait 6
+end
+wait 0.5
+begin r2_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Clear_Skies Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r2_still
+wait 45
+end
+wait 0.5
+tele 112891,41840,4617
+wait 2
+begin r3_sprint
+sprint 75 111700,57000,5500 110450,72644,6330
+end
+wait 0.5
+begin r3_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 115978,69295,5444
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r3_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r3_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 0
+tele sel 500
+approach 130 i
+begin r3_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 0
+tele sel 600
+approach 180 i
+begin r3_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r3_travel
+travel 0
+settle 40
+wait 6
+end
+wait 0.5
+begin r3_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r3_still
+wait 45
+end
+wait 0.5
+tele 87536,84174,16771
+wait 2
+begin r4_sprint
+sprint 75 82000,85500,16900 76669,86879,17120
+end
+wait 0.5
+begin r4_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 110450,72644,6330
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r4_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r4_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 1
+tele sel 500
+approach 130 i
+begin r4_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 1
+tele sel 600
+approach 180 i
+begin r4_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r4_travel
+travel 1
+settle 40
+wait 6
+end
+wait 0.5
+begin r4_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Clear_Skies Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r4_still
+wait 45
+end
+wait 0.5
+tele 112891,41840,4617
+wait 2
+begin r5_sprint
+sprint 75 111700,57000,5500 110450,72644,6330
+end
+wait 0.5
+begin r5_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 115483,76805,4683
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r5_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r5_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 2
+tele sel 500
+approach 130 i
+begin r5_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 2
+tele sel 600
+approach 180 i
+begin r5_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r5_travel
+travel 2
+settle 40
+wait 6
+end
+wait 0.5
+begin r5_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r5_still
+wait 45
+end
+wait 0.5
+tele 87536,84174,16771
+wait 2
+begin r6_sprint
+sprint 75 82000,85500,16900 76669,86879,17120
+end
+wait 0.5
+begin r6_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 114565,92443,5122
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r6_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r6_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 0
+tele sel 500
+approach 130 i
+begin r6_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 0
+tele sel 600
+approach 180 i
+begin r6_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r6_travel
+travel 0
+settle 40
+wait 6
+end
+wait 0.5
+begin r6_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Clear_Skies Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r6_still
+wait 45
+end
+wait 0.5
+tele 112891,41840,4617
+wait 2
+begin r7_sprint
+sprint 75 111700,57000,5500 110450,72644,6330
+end
+wait 0.5
+begin r7_menus
+key M
+wait 1.5
+key Escape
+wait 1
+key Tab
+wait 1.2
+key D
+wait 1
+key D
+wait 1
+key Escape
+wait 1
+key J
+wait 1.2
+key Escape
+wait 1
+end
+wait 0.5
+back
+tele 113234,91903,4952
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin r7_fight
+fight 20
+untilpeace 20
+wait 8
+end
+wait 0.5
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin r7_talk
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 1
+tele sel 500
+approach 130 i
+begin r7_chest
+key E 0.15
+wait 1.5
+key R 0.1
+wait 0.8
+back 2
+wait 0.8
+end
+wait 0.5
+back
+nearest BP_Door_C 1
+tele sel 600
+approach 180 i
+begin r7_door
+key E 0.15
+wait 2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+begin r7_travel
+travel 1
+settle 40
+wait 6
+end
+wait 0.5
+begin r7_weather
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin r7_still
+wait 45
+end
+wait 0.5
+back
+gather
+quit

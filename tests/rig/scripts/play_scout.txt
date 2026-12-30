@@ -1,0 +1,248 @@
+# Scouting: every action of the play scripts once, with pictures and log lines that show whether it happened, and lists
+# of what is around (enemies, doors, mounts, places for fast travel). Not for measuring.
+menu
+load AutoSave2
+nosave
+calm
+god 1
+wait 6
+where
+ui
+shot start 1
+list NarrativeNPCCharacter 30000
+list HFCrabWalker 200000
+list BP_NarrativeNPC_Slime_C 200000
+do HFAutoSaveSubsystem IsInCombat
+do HFAutoSaveSubsystem IsAutosaveSuppressed
+tele 112891,41840,4617
+wait 2
+back
+tele 112891,41840,4617
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+shot foe0 1
+do pc HFEquipAndWieldFavorite Favorite=mine:Magic_Fireball_2_C
+wait 1.5
+aim 0.3
+tap IA_Attack 0.2
+wait 1.5
+shot spell0 1
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+fight 6
+shot melee0 1
+do sel HFIsHostileToAnyPlayer
+do sel IsAlive
+do HFAutoSaveSubsystem IsInCombat
+do pawn IsInCombat
+fight 25
+shot after0 1
+do sel IsAlive
+do HFAutoSaveSubsystem IsInCombat
+untilpeace 25
+wait 3
+do HFAutoSaveSubsystem IsInCombat
+back
+tele 114783,98346,4858
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+shot foe1 1
+do pc HFEquipAndWieldFavorite Favorite=mine:Magic_Fireball_2_C
+wait 1.5
+aim 0.3
+tap IA_Attack 0.2
+wait 1.5
+shot spell1 1
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+fight 6
+shot melee1 1
+do sel HFIsHostileToAnyPlayer
+do sel IsAlive
+do HFAutoSaveSubsystem IsInCombat
+do pawn IsInCombat
+fight 25
+shot after1 1
+do sel IsAlive
+do HFAutoSaveSubsystem IsInCombat
+untilpeace 25
+wait 3
+do HFAutoSaveSubsystem IsInCombat
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin talk_open1
+key E 0.15
+wait 3
+end
+wait 0.5
+do pc.TalesComponent IsInDialogue
+ui
+shot talk 1
+begin talk_close1
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 2
+end
+wait 0.5
+begin after_talk1
+wait 8
+end
+wait 0.5
+back
+nearest BP_LootableChest_C 0
+tele sel 500
+approach 130 i
+begin chest_open1
+key E 0.15
+wait 1.5
+end
+wait 0.5
+ui
+shot chest 1
+begin chest_take1
+key R 0.1
+wait 0.8
+end
+wait 0.5
+ui q
+begin chest_close1
+escif
+wait 0.8
+end
+wait 0.5
+back
+nearest ItemPickup 0
+tele sel 500
+approach 110 i
+begin pickup1
+key E 0.15
+wait 1
+end
+wait 0.5
+ui
+shot pickup 1
+back
+shot after_talk 1
+nearest BP_LootableChest_C 1
+tele sel 500
+approach 130 i
+key E 0.15
+wait 1.5
+ui
+shot chest_b 1
+back
+nearest BP_LootableChest_C 2
+tele sel 500
+approach 130 i
+key E 0.15
+wait 1.5
+ui
+shot chest_c 1
+back
+back
+nearest BP_Door_Ruins_C 0
+tele sel 600
+approach 180 i
+begin open_ruins1
+key E 0.15
+wait 2
+end
+wait 0.5
+shot door_ruins 1
+begin in_ruins1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_ruins1
+spin 180 2
+end
+wait 0.5
+shot inside_ruins 1
+where
+begin out_ruins1
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+nearest BP_Door_Shack_C 0
+tele sel 600
+approach 180 i
+begin open_shack1
+key E 0.15
+wait 2
+end
+wait 0.5
+shot door_shack 1
+begin in_shack1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_shack1
+spin 180 2
+end
+wait 0.5
+shot inside_shack 1
+where
+begin out_shack1
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 6
+shot rain 1
+time 2300
+wait 5
+shot night 1
+time 1200
+wait 3
+back
+list POIActor 100000
+nearest POIActor 1
+show sel Fast
+show sel POI
+do cdo:HFFastTravelLibrary CanFastTravelNow Player=pc
+travel 0
+settle 40
+wait 4
+where
+shot travel 1
+back
+where
+key F5
+wait 4
+shot quicksave 1
+tele 112891,41840,4617
+wait 2
+key F9
+wait 3
+settle 60
+wait 4
+where
+ui
+shot quickload 1
+back
+gather
+quit

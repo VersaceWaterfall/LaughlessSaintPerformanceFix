@@ -162,7 +162,7 @@ void FindThreads()
         if (e.th32ThreadID == lpf::g_gameThread) strcpy(name, "GameThread");
         int every = 0;
         if (!strcmp(name, "GameThread") || (strstr(name, "RenderThread") && !strstr(name, "Audio")) || strstr(name, "RHIThread") || strstr(name, "RHISubmission")) every = 1;
-        else if (strstr(name, "Worker") || strstr(name, "TaskGraph") || strstr(name, "AsyncLoading") || strstr(name, "IoDispatcher") || strstr(name, "RHIInterrupt")) every = 2;
+        else if (strstr(name, "Worker") || strstr(name, "TaskGraph") || strstr(name, "AsyncLoading") || strstr(name, "IoDispatcher") || strstr(name, "RHIInterrupt") || strstr(name, "LPF save helper")) every = 2;
         if (!every && g_onlyStalls) every = 3;
         if (!every) { CloseHandle(h); ++others; continue; }
         Thread& t = g_threads[g_numThreads]; t = {};

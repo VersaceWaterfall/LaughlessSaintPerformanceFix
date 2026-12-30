@@ -1,8 +1,8 @@
-// SaveGatherParallel - EXPERIMENT, NOT PART OF A RELEASED BUILD: only the test rig (tests/rig, -DLPF_RIG) can switch it on, with
-// [Experimental] SaveGatherParallel in the ini. In a released version.dll nothing here is installed and BeginGather() does nothing.
-// KNOWN FLAW (found in the game on 2026-12-29, see ROADMAP.md): the table of classes below is keyed by a class's address, and the
-// game unloads classes while you travel. A class that later sits at the same address inherits the old entry's verdict. That has
-// to be fixed before this may ever move an object in a real game.
+// SaveGatherParallel (released with 2.3; [Fixes] SaveGatherParallel in the ini).
+// The table of classes below is keyed by a class's address, and the game unloads classes while you travel: another class can
+// later live at the same address. An entry therefore also holds who the class is (its name, its package's name, its place in the
+// object table) and is checked against the class once in every collecting; if it is another class now, the entry starts from
+// nothing. (Until 2026-12-30 it was not checked, and such a class inherited the old verdict: found in the game on 2026-12-29.)
 //
 // Before each save the game collects the state of every actor
 // near the player (1,300 on a road, 4,000 in a town). Per actor it runs the actor's "prepare for save" events and then turns the
@@ -21,7 +21,7 @@
 //  - its class has only plain data in a save (numbers, names, texts as strings, references by path, structs and lists of those),
 //    asked of the game's own description of the class; everything else stays with the game;
 //  - the Serialize function of its class is on the list of those that were read and found to touch only their own object
-//    (kReviewed; empty until a survey of the game says which ones are used);
+//    (kReviewed: the four the game uses);
 //  - the first objects of the class were done both ways, the game's own and this one, and gave the same bytes, and one object in
 //    every few dozen is still done both ways for as long as the game runs. A class that ever differs goes back for good.
 // Only records the game fills through the one call it uses for ordinary actors are touched: the player's own records are not,
@@ -66,8 +66,19 @@ constexpr size_t kFieldClass = 8, kFieldNext = 0x18, kPropFlags = 0x38, kInner0 
 constexpr size_t kFieldClassName = 8, kObjectName = 0x18, kSuper = 0x40, kChildProps = 0x50, kStructFlags = 0xB0;
 constexpr uint64_t kSaveGame = 0x01000000;                            // CPF_SaveGame
 constexpr uint32_t kOwnSerialize = 0x800 | 0x40000;                   // STRUCT_SerializeNative, STRUCT_PostSerializeNative
-// Serialize functions (RVA in the known game build) that were read and touch only their own object. None yet.
-constexpr uint32_t kReviewed[] = {0};
+// Serialize functions (RVA in the known game build) that were read in the game's code on 2026-12-30 and, while saving, only read
+// their own object and write to the archive they are given:
+//   025FF8C0  AActor::Serialize: four UsingCustomVersion calls on the archive, UObject::Serialize (15B7320: the class's tagged
+//             properties, the lazy-pointer GUID under the engine's own lock, CountBytes), one bool into the archive. Everything
+//             else in it is for loading or for cooking.
+//   02833D90  UActorComponent::Serialize: UObject::Serialize, two UsingCustomVersion calls, then the list of properties its
+//             construction script changed, read from a global map under the engine's shared lock, into the archive.
+//   052BA6F0  one jump to 02833D90.
+//   05C8C4B0  UNarrativeInventoryComponent::Serialize: 02833D90, and for a vendor's inventory it first sets a number in its own
+//             object to 1 (HFVendorRecordVersion, +348h, which is saved) and puts the old value back afterwards. That is the one
+//             write to an object in these four, and the reason for FirstTime below: two jobs for one object at the same time
+//             could leave the 1 behind, so an object is never in two jobs of one collecting.
+constexpr uint32_t kReviewed[] = {0x025FF8C0, 0x02833D90, 0x052BA6F0, 0x05C8C4B0};
 
 CaptureFn g_capture; AddFn g_add; MergeFn g_merge; FindFn g_find; HashFn g_hash;
 CtorFn g_ctor, g_memDtor, g_proxyDtor; ProxyFn g_proxyCtor; BoolFn g_setSaving;
@@ -86,14 +97,45 @@ struct Job {
 };
 Job* g_jobs = nullptr; int g_numJobs = 0, g_roomJobs = 0;
 
-struct Class { void* cls; void* fn; uint32_t seen, equal, differ, moved; uint8_t screened, plain, reviewed; };
+struct Class {
+    void* cls; void* fn;
+    uint64_t name, package; int32_t index;  // who lives at that address: UObject::NamePrivate, its outer's, UObject::InternalIndex
+    uint32_t round;                         // the collecting in which that was last checked
+    uint32_t seen, equal, differ, moved; uint8_t screened, plain, reviewed;
+    uint32_t warm;                          // equal results of objects that were turned into bytes the way moved ones are (not `here`)
+};
 Class g_class[kClasses];
+int g_numClasses = 0;         // entries in use. The table only grows (a class that is unloaded and loaded again comes back at another address): see BeginGather
+uint32_t g_roundNo = 0;       // counts the collectings; classes only go away between frames, so one check per collecting is enough
+uint32_t g_replaced = 0;      // entries that turned out to be another class
+struct Who { uint64_t name, package; } g_differed[256]; int g_numDiffered = 0;  // classes that ever gave other bytes: by name, for good
+constexpr size_t kObjIndex = 0xC, kObjName = 0x18, kObjOuter = 0x20;            // UObjectBase
+
+bool Differed(uint64_t name, uint64_t package)
+{
+    if (g_numDiffered >= 256) return true;  // the list is full: nothing new is trusted any more
+    for (int i = 0; i < g_numDiffered; ++i) if (g_differed[i].name == name && g_differed[i].package == package) return true;
+    return false;
+}
+// The entry of a class that is alive right now (an object of it is being saved). Game thread, inside a collecting.
 Class* ClassOf(void* cls)
 {
     uint32_t i = static_cast<uint32_t>((reinterpret_cast<uintptr_t>(cls) * 0x9E3779B97F4A7C15ull) >> 52);  // 12 bits
     for (int n = 0; n < kClasses; ++n, i = (i + 1) & (kClasses - 1)) {
-        if (g_class[i].cls == cls) return &g_class[i];
-        if (!g_class[i].cls) { g_class[i].cls = cls; return &g_class[i]; }
+        Class& c = g_class[i];
+        if (c.cls && c.cls != cls) continue;
+        if (c.cls && c.round == g_roundNo) return &c;
+        void* outer = At<void*>(cls, kObjOuter);
+        const uint64_t name = At<uint64_t>(cls, kObjName), package = outer ? At<uint64_t>(outer, kObjName) : 0;
+        const int32_t index = At<int32_t>(cls, kObjIndex);
+        if (!c.cls || c.name != name || c.package != package || c.index != index) {  // new, or another class lives there now
+            if (c.cls) ++g_replaced; else ++g_numClasses;
+            c = Class();
+            c.cls = cls; c.name = name; c.package = package; c.index = index;
+            c.differ = Differed(name, package) ? 1 : 0;
+        }
+        c.round = g_roundNo;
+        return &c;
     }
     return nullptr;
 }
@@ -101,6 +143,7 @@ Class* ClassOf(void* cls)
 // One round = one run of the game's collecting function, on the game thread.
 struct Round {
     bool on = false; LONG mode = 0; DWORD thread = 0;
+    bool checkAll = false;     // nothing is moved in this round: every object that would be is done both ways instead
     uint8_t* cur = nullptr;    // the record the game is filling right now, through the call this code watches
     uint8_t* last = nullptr;   // the record it has just filled (not in the map yet)
     int first = 0;             // its first job
@@ -258,6 +301,7 @@ bool PlainClass(const void* cls)
 {
     int n = 0;
     g_whyNot[0] = 0;
+    g_numStructs = 0;  // structs of Blueprints can be unloaded as classes can: what was found out about one holds for this screening only
     for (const void* c = cls; c; c = Read<void*>(c, kSuper))
         for (const void* f = Read<void*>(c, kChildProps); f; f = Read<void*>(f, kFieldNext)) {
             if (++n > 4096) { snprintf(g_whyNot, sizeof g_whyNot, "too many fields"); return false; }
@@ -296,6 +340,30 @@ void Screen(Class& c)
 #endif
 }
 
+// An object is left for later, or compared, at most once in a collecting (see kReviewed). The game has no object in two records
+// that both stay, as far as was seen; this makes sure of it.
+struct Once { void* object; uint32_t round; };
+Once g_once[1 << 16];
+bool FirstTime(void* object)  // false: taken before in this collecting (or the table is crowded: then the game's own way, too)
+{
+    uint32_t i = static_cast<uint32_t>((reinterpret_cast<uintptr_t>(object) * 0x9E3779B97F4A7C15ull) >> 48);
+    for (int n = 0; n < 24; ++n, i = (i + 1) & 0xFFFF) {
+        Once& o = g_once[i];
+        if (o.round != g_roundNo) { o.object = object; o.round = g_roundNo; return true; }
+        if (o.object == object) return false;
+    }
+    return false;
+}
+
+// One in kSample of a class's objects is still done both ways. Which ones changes from one collecting to the next, also when the
+// same objects come in the same order every time (a plain "every 32nd" would then always meet the same ones).
+bool Sampled(uint32_t seen)
+{
+    uint64_t x = (static_cast<uint64_t>(g_roundNo) << 32 | seen) * 0x9E3779B97F4A7C15ull;
+    x ^= x >> 29; x *= 0xBF58476D1CE4E5B9ull; x ^= x >> 32;
+    return (x & (kSample - 1)) == 0;
+}
+
 // The game is about to turn `object` into bytes for `record`. 0: let it, 1: let it and compare later, 2: later, by this code.
 int Decide(void* object, void* archive, uint8_t* record, Class** cls)
 {
@@ -326,9 +394,11 @@ int Decide(void* object, void* archive, uint8_t* record, Class** cls)
     ++c->seen;
     if (c->fn != fn) return 0;
     if (!c->screened) Screen(*c);
-    if (r.mode == 2) return 1;  // (also a class that differed before: the count is what this setting is for)
+    if (r.mode == 2) return FirstTime(object) ? 1 : 0;  // (also a class that differed before: the count is what this setting is for)
     if (c->differ || !c->plain || !(c->reviewed || r.mode == 3)) return 0;
-    return c->equal < kWarmUp || c->seen % kSample == 0 ? 1 : 2;
+    if (!FirstTime(object)) return 0;
+    if (r.checkAll) return 1;
+    return c->warm < kWarmUp || Sampled(c->seen) ? 1 : 2;
 }
 
 bool Room()
@@ -344,7 +414,8 @@ void Note(void* object, Class* c, int comp, bool check)
 {
     Job& j = g_jobs[g_numJobs++];
     j = Job();
-    j.object = object; j.cls = c->cls; j.comp = comp; j.place = -1; j.record = g_round.records; j.check = check; j.here = !c->plain;
+    j.object = object; j.cls = c->cls; j.comp = comp; j.place = -1; j.record = g_round.records; j.check = check;
+    j.here = !(c->plain && (c->reviewed || g_round.mode == 3));  // (only setting 2 in tests notes such a class at all: it never leaves the game thread)
 }
 
 // In place of `call [rax+C8h]` at the two places where the game turns an actor (59fe72b) and a component (59fea1d) into bytes.
@@ -364,6 +435,8 @@ void HookComponent(void* object, void* archive, uint8_t* comps)  // comps: the r
     if (how != 2) reinterpret_cast<SerializeFn>(Vt(object)[kSerializeSlot])(object, archive);
     if (how) Note(object, c, At<int32_t>(comps, 8), how == 1);
 }
+
+void Finish();
 
 // The objects of `record` that were left for later are turned into bytes now, on this thread: something needs the record whole.
 void Complete(uint8_t* record)
@@ -398,8 +471,32 @@ uint8_t HookCapture(void* subsystem, void* actor, uint8_t* record)
 void* HookMerge(uint8_t* old, uint8_t* record, void* actor)
 {
     Round& r = g_round;
-    if (r.on && record && record == r.last && GetCurrentThreadId() == r.thread) Complete(record);
+    // The new record is made whole, and so is everything before it: `old` may be a record of this very round.
+    if (r.on && record && record == r.last && GetCurrentThreadId() == r.thread) { Complete(record); Finish(); }
     return g_merge(old, record, actor);
+}
+
+// Before a record goes into the map: is every place this code is going to fill there, and still empty? The game adds a
+// component's element whether or not it has bytes yet (as read in its code). If that were ever not so, the bytes made later
+// would find no place and the object's state would be missing from the save, and no comparison would show it. So: the record's
+// objects are done at once, the rest of the round goes the game's own way, and the step stays off for good on this PC.
+void CheckPlaces(uint8_t* record)
+{
+    Round& r = g_round;
+    for (int i = r.first; i < g_numJobs; ++i) {
+        const Job& j = g_jobs[i];
+        const Array* to = Target(record, j);
+        if (to && (j.check || !to->num)) continue;
+        ++g_gather.misplaced;
+        Complete(record);
+        r.on = false;
+        Finish();
+        g_numJobs = 0;
+        Log("[save] SaveGatherParallel: a record is not as expected (the place for an object's bytes is %s). This save may lack that object's state. SaveGatherParallel is OFF from now on, also after a restart; "
+            "please report this.", to ? "taken" : "missing");
+        GatherOffForGood();
+        return;
+    }
 }
 
 // The game puts the record into its map (5a40adc): from now on its jobs know where their bytes go.
@@ -411,6 +508,7 @@ void* HookAdd(void* map, void* result, void** args, void* r9)
     if (ours) {
         memcpy(guid, args[0], 16);
         if (r.map && r.map != map) Complete(r.last);  // another map than before: not expected, so nothing of it is left for later
+        else CheckPlaces(r.last);
     }
     void* ret = g_add(map, result, args, r9);
     if (ours && r.first < g_numJobs) {
@@ -448,7 +546,7 @@ void Work(int h)  // on every thread at once; the map and its records are only r
         const int from = InterlockedExchangeAdd(&g_next, kBatch);
         if (from >= g_numJobs) break;
         const int to = from + kBatch < g_numJobs ? from + kBatch : g_numJobs;
-        for (int i = from; i < to; ++i) if (!g_jobs[i].result) Do(h, g_jobs[i]);
+        for (int i = from; i < to; ++i) if (!g_jobs[i].result) { Do(h, g_jobs[i]); if (!h) ++g_gather.mine; }
     }
 }
 
@@ -494,8 +592,10 @@ void Finish()
     for (int i = 0; i < g_numJobs; ++i) if (g_jobs[i].here && !g_jobs[i].result) Do(0, g_jobs[i]);
     g_next = 0;
     MemoryBarrier();
+    const int64_t t1 = Now();
     const int threads = RunHelpers(Work);
     if (!threads) Work(0);
+    const int64_t t2 = Now();
     g_gather.threads = threads ? threads : 1;
     for (int i = 0; i < g_numJobs; ++i) {
         Job& j = g_jobs[i];
@@ -505,10 +605,14 @@ void Finish()
             if (Put(RecordAt(r.map, j), j, j.out)) { ++g_gather.moved; if (c) ++c->moved; }
             continue;
         }
-        if (j.result == 1) { ++g_gather.equal; if (c) ++c->equal; }
+        if (j.result == 1) { ++g_gather.equal; if (c) { ++c->equal; if (!j.here) ++c->warm; } }
         else if (j.result == 2) {
             ++g_gather.differ;
             if (c && !c->differ++) {
+                if (!Differed(c->name, c->package) && g_numDiffered < 256) g_differed[g_numDiffered++] = {c->name, c->package};
+                // The list above is gone when the game closes. A class that differs only now and then could pass its first
+                // objects again in the next session, so from the next start on this step stays off on this PC.
+                if (r.mode == 1) GatherOffForGood(false);
                 const char* was = c->moved ? " Objects of it were moved before: their bytes may have been other than the game's own." : "";
 #ifdef LPF_RIG
                 char name[128] = "?"; ue::NameOf(static_cast<const ue::Object*>(j.cls), name, sizeof name);
@@ -519,7 +623,8 @@ void Finish()
             }
         }
     }
-    g_gather.ms += TicksToMs(Now() - t0);
+    const int64_t t3 = Now();
+    g_gather.ms += TicksToMs(t3 - t0); g_gather.waitMs += TicksToMs(t2 - t1); g_gather.putMs += TicksToMs(t3 - t2);
     g_gather.jobs += g_numJobs;
     g_numJobs = 0;
 }
@@ -532,11 +637,24 @@ void BeginGather()
     g_numJobs = 0;
     g_gather = GatherStats();
     LONG mode = g_cfg.saveGather;
+    bool checkAll = false;
 #if !defined(LPF_RIG) && !defined(LPF_SELFTEST)
-    if (mode == 3) mode = 1;  // 3 = "also classes whose Serialize was not read": tests only
+    if (mode == 3) mode = 1;                       // 3 = "also classes whose Serialize was not read": tests only
+    if (mode == 2) { mode = 1; checkAll = true; }  // 2 = "only compare": in a released build only what setting 1 would move
 #endif
-    r.mode = mode; r.thread = GetCurrentThreadId();
-    r.on = g_installed && mode >= 1 && mode <= 3 && !g_broken && r.thread == g_gameThread;
+    // While the first big saves on a game build are still compared as a whole (VerifySaves=1, as released), every object that
+    // would be moved is done both ways instead and none is moved: a class that gives other bytes in this game, on this PC, is
+    // out before anything of it was moved. Classes that would not be moved are not touched in that time either: nobody has read
+    // what their Serialize does. (VerifySaves=2, every save compared, is a test setting and leaves this alone.)
+    if (mode == 1 && SaveCheckPending()) checkAll = true;
+    r.mode = mode; r.checkAll = checkAll; r.thread = GetCurrentThreadId();
+    // (SaveParallel=0, "no threads for saving", holds for this step too.)
+    r.on = g_installed && mode >= 1 && mode <= 3 && g_cfg.saveParallel && !g_broken && !GatherIsOff() && r.thread == g_gameThread;
+    if (!r.on) return;
+    // Before the table of classes gets crowded it starts from nothing: one round in which the first objects of every class are
+    // done both ways again. (Which classes ever differed is kept apart, by name.)
+    if (g_numClasses > kClasses / 2) { memset(static_cast<void*>(g_class), 0, sizeof g_class); g_numClasses = 0; }
+    ++g_roundNo;
 }
 
 void EndGather()
@@ -567,11 +685,11 @@ void GatherReport()  // test rig: every class seen so far
     for (const Class& c : g_class) {
         if (!c.cls) continue;
         ++n;
-        char name[128] = "?"; ue::NameOf(static_cast<const ue::Object*>(c.cls), name, sizeof name);
+        char name[128] = "?"; if (!NameText(c.name, name, sizeof name)) snprintf(name, sizeof name, "?");  // by its name: the class itself may be gone
         Log("[gather] %-48s Serialize %08llX %s%s: seen %u, equal %u, differ %u, moved %u", name, static_cast<unsigned long long>(static_cast<uint8_t*>(c.fn) - g_sites.base),
             !c.screened ? "not screened" : c.plain ? "plain" : "NOT plain", c.reviewed ? ", reviewed" : "", c.seen, c.equal, c.differ, c.moved);
     }
-    Log("[gather] %d classes", n);
+    Log("[gather] %d classes; %u entries were found to be another class than before and started anew; %d classes are out for good", n, g_replaced, g_numDiffered);
 }
 #endif
 

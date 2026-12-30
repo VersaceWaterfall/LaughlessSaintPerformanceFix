@@ -5,7 +5,7 @@
 #include <windows.h>
 #include <stdint.h>
 
-#define LPF_VERSION "2.2.0"
+#define LPF_VERSION "2.3.0"
 
 namespace lpf {
 
@@ -14,7 +14,8 @@ struct Config {
     volatile LONG saveReserve = 1;      // size the output buffer up front
     volatile LONG saveParallel = 1;     // write the records of a save on several threads (2 or more = that many helpers)
     volatile LONG saveReuse = 1;        // records that did not change since the last save get the bytes they got then
-    volatile LONG saveGather = 0;       // experimental: the objects of a save are turned into bytes on several threads (2 = only compare)
+    volatile LONG saveKeepBuffers = 1;  // with SaveReserve: the buffers the save is written into piece by piece are kept between saves
+    volatile LONG saveGather = 1;       // the objects of a save are turned into bytes on several threads (2 = only compare)
     volatile LONG holdAutosaves = 0;    // no automatic save while the player moves fast (changes when the game saves)
     volatile LONG navmeshLinks = 1;     // link streamed navmesh tiles through lists of their border edges
     volatile LONG navmeshSpread = 1;    // attach a streamed piece of navmesh over several frames

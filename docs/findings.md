@@ -210,17 +210,94 @@ Built and tested in one session, without a second reviewer. Not tested: saves af
 
 **Open.** What is left of an autosave's frame is nearly all collecting: 15 ms on a road, 36 ms in a town.
 
-### Not in the release: collecting on several threads (`save_gather.cpp`)
+## 11. Collecting on several threads (`save_gather.cpp`, since 2.3)
 
 For every actor near the player (1,300 on a road, 4,000 in a town) the game runs the actor's "prepare for save" events and then turns the actor and each of its components into bytes with their own `Serialize`, all on the game thread
-(`5a3f6a0`, per actor `59fe3e0`). The second half is about two thirds of the time. The experiment leaves the events where they are, notes each object, and turns the noted objects into bytes on helper threads once the game has gone
-through all actors. Only classes with plain data are moved, the first objects of each class are done both ways and compared, and 1 in 32 after that.
+(`5a3f6a0`, per actor `59fe3e0`). The second half was about two thirds of what 2.2 left of an autosave's frame. The fix leaves the events where they are, notes each object at the two places where the game calls `Serialize`
+(`59fe72b` for the actor, `59fea1d` for a component), and turns the noted objects into bytes on the save threads once the game has gone through all actors. The game thread works along and waits, as it does for the writing.
 
-**Measured in the test copy, on top of `SaveReuse`:** the frame of an autosave went from 50.2 to 40.8 ms in the town and from 28.6 to 25.9 ms on the road, 8 of 8 pairs. About 173,000 objects were done both ways without a difference, 252,505 were moved.
+**Measured** (standing, 24 saves a side, 2.2's settings against 2.3's in the same build; 8 of 8 pairs better):
 
-**Why it is not released.** Its table of classes is keyed by a class's address. The game unloads classes while you travel, and a different class can later sit at the same address and inherit the old verdict, so an object that was never
-checked could be moved. All three runs crashed in the rig's own report on such stale entries. Only four `Serialize` functions were seen (`25FF8C0` for nearly everything, `2833D90`, `5C8C4B0`, `52BA6F0`), and none of them has been
-read to the end. A released `version.dll` cannot switch this code on; the test rig can.
+| Frame of an autosave | 2.2 | 2.3 |
+|---|---|---|
+| on a road | 28.3 ms | 24.1 ms |
+| in a town | 49.5 ms | 38.5 ms |
+
+Every save with 2.3's settings was shorter than every save with 2.2's. Of the gain, 1.9 ms is the buffers (see "Tried with it"). After a fight (see 12) the frame went from 31.0 to 27.7 ms with this alone, 4 of 4 pairs.
+
+**What keeps it right.**
+
+* Only kinds of objects (classes) whose saved data is plain (numbers, names, references, arrays and structs of those) and whose `Serialize` is one of four functions that were read to the end: `25FF8C0` (actors), `2833D90`
+  and `52BA6F0` (components) and `5C8C4B0` (inventories). Everything else stays with the game. The fourth one writes to its object while it runs (a vendor's record version, set and put back), which is why no object is ever
+  taken twice in one save.
+* What a thread makes is only used if the object's record is still the one it was noted for and nothing else has taken its place.
+* The first objects of every class are done both ways and compared, in practice all objects in the first save of a session that takes any (3,643 of 3,643 in the ride). After that 1 in 32, picked afresh for every save.
+  A class that ever gives other bytes is left to the game for the rest of the session, also after it was unloaded and loaded again (classes are told apart by name, package and number, not by address), and from the
+  next start of the game the whole step stays off on that PC: `LaughlessPerfFix.state` remembers it until the fix or the game changes.
+* In the first three big saves on each game version nothing is moved at all: every object that would be moved is done both ways and compared, on that PC, with that game and those mods, while the save as a whole is
+  compared too (`VerifySaves`). Classes that would not be moved are not touched in that time either.
+* Before a record goes into the game's map, the place of every object left for later must be there and empty (the game adds a component's entry whether or not it has bytes yet). If that were ever not so, the bytes made
+  later would have no place and nothing else would show it: the record is completed at once, the log says so, and the step stays off for good on that PC.
+* If an actor's event starts another save in the middle of one, or the game merges a record with an older one, what was noted so far is finished on the spot.
+
+**Checked.** In the night of 30 December 2026, in 78 sessions in a copy of the game (about six hours, scripted play with fights, doors, menus and a save every 25 seconds in the long ones): 541 big saves
+were compared as a whole with the game's own way, all identical; 898,875 objects were done both ways and compared, none differed; 4.67 million objects were turned into bytes on the threads; no crash. Of that with the
+final code (after the review, see below): 125 saves, 70,895 objects done both ways, 634,420 on the threads. In the first saves of a fresh install: 0 moved, 6,412 of 6,412 done both ways, in each of saves 2 to 4. Offline: the
+game's own archive, record and map code is run with stand-in objects (`tests/selftest.cpp`, 35 checks), and 20 bugs planted on purpose were each caught by it.
+
+**Its limits.** The whole-save comparison (`VerifySaves`) cannot see this step, because the game cannot collect twice; only the object-by-object comparison can, and after the first saves that is a sample. An effect that changes
+an object of an admitted class between its turn and the end of the collecting, and only rarely, could go through for some saves before the sample meets it; the offline test plants such an effect, and it is caught in the rounds that follow.
+None was seen in the game. It also relies on things that were read in the game's code and that a test on one PC can only partly show: between a record's being put into the map and the end of
+the collecting nothing reads its bytes except the merge; no garbage collection runs inside an actor's event; and what the four functions call is safe off the game thread. Built and tested in one night by an AI. A second AI reader went through the code once that night: it found no defect in the normal path and six weaknesses in the safeguards
+(the last four points above are the answers to them). No human has read it.
+
+**Tried with it.** Giving the save threads the allocator's per-thread cache: 0.7 ms in a town, not worth a call into the engine. More threads than cores: 12 and 16 threads were 0.3 to 1.6 ms slower than 8. Keeping the
+buffers the save is written into from one save to the next: the writing went from 7.1 to 5.4 ms, in 8 of 8 pairs; that is now part of `SaveReserve` (about 16 MB).
+
+**Open.** What is left of an autosave's frame in a town (38 ms; 39.6 ms with the profiler on, which these parts are from): collecting on the game thread 21.6 ms, of it the actors' own "prepare for save" events
+4.5 ms and `USceneComponent::Serialize` (`29085F0`, not one of the four functions that were read, so it stays with the game) 2.4 ms; finishing on the threads 5.4 ms; writing 3.2 ms; the rest of the frame 9 ms. The first save of a session is still 53-71 ms: nothing is kept yet. About a quarter of a second after every autosave the game writes the save's small metadata file on the game
+thread and waits for the disk (4 ms here, one frame of about 13 ms; more on a slow disk).
+
+## 12. Real play (measured for 2.3)
+
+Until 2.2 every number came from travelling. The test rig can now play the character through the game's own controls (`tests/rig/play.cpp`, scripts `tests/rig/scripts/play_*.txt`): walk, sprint, turn the camera, open
+menus, fight, open doors and chests, talk, quick save and load. One session per topic with every fix off and one with 2.3, each action several times. The first time shows what loading something costs, the repeats what the action costs.
+
+Longest frame in ms, first time / repeats:
+
+| Action | Game as it is | With the fix |
+|---|---|---|
+| Sprinting in open country | 31 / 27 | 10 / 9 |
+| Walking through a town | 21 / 22 | 10 / 10 |
+| Sprinting through a town | 63 / 61, 47 frames over 16.7 ms | 15 / 15, none |
+| First camera turn in open country | 233 | 9 |
+| Inside the ruins, inside a shack | 10-20 / 15-21 | 8-10 / 9 |
+| Leaving the ruins | 19 / 34 | 9 / 14 |
+| Leaving a shack | 39 / 58 | 12 / 12 |
+| First spell, first hit | 19 / 9-14 | 6-9 / 8-9 |
+| The autosave when a fight ends | 164 / 88 | 53 / 30 |
+| Quick save, the first save of a session | 169 | 62 |
+| Taking from a chest | 21 / 18 | 23 / 17 |
+| Opening the inventory | 32 / 25 | 30 / 23 |
+| Opening the map | 47-105 | 49-111 |
+| The map tab, the quests tab | 49, 43 | 49, 43 |
+| Opening the save menu | 63-75 | 62-75 |
+| Closing the map (two long frames) | 43 + 32 | 43 + 42 |
+
+* **The game saves the moment a fight ends** (7 of 8 fights in the test), so that frame is part of every fight. Standing, with the save fixes off and on: 144-155 ms (12 saves) against 28-33 ms (11 saves) with 2.2,
+  and about 3 ms less with 2.3. A dialogue with the companion that was opened and closed again did not save.
+* **On foot and at doors** the long frames are the travel hitches of sections 1-5 again, and the fixes for those remove them.
+* **Menus are not helped.** Opening the map is one frame of 50-110 ms on the render thread every time, the save menu one of 62-75 ms on the game thread; neither has been looked into.
+* **One thing is worse with the fix: the map.** Closing it makes two long frames. The first (43 ms) is the game's own. The second is 19-38 ms without `GpuBatching` and 42-44 ms with it, and in 5 of 12 closes
+  one frame of 62-66 ms came on top. Opening the map is 48-91 ms without it and 86-120 ms with it. Of the four engine settings behind `GpuBatching` it is `r.RHICmd.ParallelTranslate.BatchSubmissions=1` alone
+  (each switched on by itself, two sessions): a task thread then waits about 30 ms for the graphics driver inside a draw call. This has been so since 2.0. Its share of the frame rate is small: standing in the village 159.5 fps with all four settings, 157.8 without this one,
+  141.0 with none; in the route flight 163.6 against 161.3 fps. So about 1 % more frames for a map that closes worse. Not changed in 2.3; leaving that one setting out is the obvious next step.
+* Weather changes (storm, fog, clear) made no long frame. A quick load is 3.4-3.8 s of loading either way.
+* **23 minutes of mixed play with 2.3** (walking, menus, fights, doors, chests, an autosave about every 90 s): the ordinary frame stayed at 5.3-5.5 ms from the first minutes to the last and the number of loaded
+  objects stayed level, so nothing builds up. After the first minute every frame of 50 ms or more was the map or another menu, except one door opened for the first time (52 ms). No autosave reached 50 ms.
+
+**Limits.** A script is not a player: it walks up to a creature and strikes, and the character cannot die. One save game, one place per topic, one session per side, so single numbers can be off by a few ms.
+The save has no fast-travel point, no mount and no separate dungeon level; bosses, quest scenes and co-op are not covered.
 
 ## Tried and left out
 

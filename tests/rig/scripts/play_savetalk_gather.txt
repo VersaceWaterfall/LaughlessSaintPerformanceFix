@@ -1,0 +1,146 @@
+# The autosave frame in real play, after a dialogue: sections A = switch off, B = switch on (gather), order A B B A A B B A.
+# Each section is one talk, the save the game makes after it, and one more asked for.
+menu
+load AutoSave2
+calm
+god 1
+wait 6
+autosave
+wait 3
+autosave
+wait 3
+autosave
+wait 3
+autosave
+wait 3
+fix Experimental.SaveGatherParallel=0
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin A1
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=1
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin B1
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=1
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin B2
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=0
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin A2
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=0
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin A3
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=1
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin B3
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=1
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin B4
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+fix Experimental.SaveGatherParallel=0
+wait 1.5
+autosave
+wait 3
+back
+friendly 0
+tele sel 600
+approach 150 f
+begin A4
+key E 0.15
+wait 3
+do pc.TalesComponent TryExitDialogue Reason=0
+wait 8
+autosave
+wait 3
+end
+back
+gather
+quit

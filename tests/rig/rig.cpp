@@ -20,6 +20,17 @@ struct Line { char cmd[24]; char arg[1000]; };
 Line g_lines[4000]; int g_count = 0, g_at = 0;
 int g_stopAt = 0;
 int64_t g_lineStart = 0; int g_step = 0;   // per line: when it began, how far it is
+bool Parse(char* t, Line& l)
+{
+    if (char* c = strchr(t, '#')) *c = 0;
+    l = {};
+    char* p = t; while (*p == ' ' || *p == '\t') ++p;
+    int n = 0; while (*p && !strchr(" \t\r\n", *p) && n < 23) l.cmd[n++] = *p++;
+    while (*p == ' ' || *p == '\t') ++p;
+    size_t e = strlen(p); while (e && strchr(" \t\r\n", p[e - 1])) p[--e] = 0;
+    snprintf(l.arg, sizeof l.arg, "%s", p);
+    return n > 0;
+}
 void ReadScript()
 {
     char path[MAX_PATH];
@@ -27,16 +38,7 @@ void ReadScript()
     FILE* f = fopen(path, "rb");
     if (!f) { Log("[rig] cannot open %s", path); return; }
     char t[1100];
-    while (g_count < 4000 && fgets(t, sizeof t, f)) {
-        if (char* c = strchr(t, '#')) *c = 0;
-        Line& l = g_lines[g_count]; l = {};
-        char* p = t; while (*p == ' ' || *p == '\t') ++p;
-        int n = 0; while (*p && !strchr(" \t\r\n", *p) && n < 23) l.cmd[n++] = *p++;
-        while (*p == ' ' || *p == '\t') ++p;
-        size_t e = strlen(p); while (e && strchr(" \t\r\n", p[e - 1])) p[--e] = 0;
-        snprintf(l.arg, sizeof l.arg, "%s", p);
-        if (n) ++g_count;
-    }
+    while (g_count < 4000 && fgets(t, sizeof t, f)) if (Parse(t, g_lines[g_count])) ++g_count;
     fclose(f);
     Log("[rig] script %s: %d commands", path, g_count);
 }
@@ -604,6 +606,7 @@ bool Do(const Line& l, double secs, double dt)
         Log("[rig] done");
         TerminateProcess(GetCurrentProcess(), 0);
     }
+    if (bool done; PlayDo(l.cmd, l.arg, secs, dt, g_step, done)) return done;
     Log("[rig] unknown command: %s %s", l.cmd, l.arg);
     return true;
 }
@@ -629,6 +632,23 @@ void NewFrame()
         static Object* was = nullptr; if (g_game.world != was) { was = g_game.world; ++g_worlds; g_ghost = false; }
         RecordFrame(now, last);
         InterlockedExchange(&g_frame, g_written);
+        PlayFrame(g_game.world, g_game.controller, g_game.pawn, g_worlds, dt);
+        if (g_at < g_count && !_stricmp(g_lines[g_at].cmd, "live") && g_step == 1) {  // commands typed while the game runs
+            static Line live; static bool on = false; static int step = 0; static int64_t start = 0;
+            for (int guard = 0; guard < 32; ++guard) {
+                if (!on) {
+                    const char* s = PlayLive(); if (!s) break;
+                    char t[1100]; snprintf(t, sizeof t, "%s", s); if (!Parse(t, live)) continue;
+                    if (!_stricmp(live.cmd, "endlive")) { ++g_at; g_step = 0; g_lineStart = now; break; }
+                    on = true; step = 0; start = now;
+                }
+                const int keep = g_step; g_step = step;
+                const bool fin = Do(live, lpf::TicksToMs(now - start) / 1000, guard ? 0 : dt);
+                step = g_step; g_step = keep;
+                if (!fin) break;
+                on = false;
+            }
+        }
         for (int guard = 0; g_at < g_count && guard < 32; ++guard) {
             if (!Do(g_lines[g_at], lpf::TicksToMs(now - g_lineStart) / 1000, guard ? 0 : dt)) break;
             ++g_at; g_step = 0; g_lineStart = now;
@@ -677,4 +697,10 @@ DWORD WINAPI Late(void*)
 // Runs before DllMain; the thread itself starts after DllMain has returned, when the fix is installed.
 struct Auto { Auto() { wchar_t e[MAX_PATH]; GetModuleFileNameW(nullptr, e, MAX_PATH); if (wcsstr(e, L"Win64-Shipping")) CloseHandle(CreateThread(nullptr, 0, Late, nullptr, 0, nullptr)); } } g_auto;
 }  // namespace
+
+void EndScript(const char* why)
+{
+    Log("[rig] THE SCRIPT ENDS HERE: %s", why);
+    for (int i = g_count - 1; i > g_at; --i) if (!_stricmp(g_lines[i].cmd, "quit")) { g_at = i - 1; return; }
+}
 }  // namespace rig

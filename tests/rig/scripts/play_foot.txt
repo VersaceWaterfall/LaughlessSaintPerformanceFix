@@ -1,0 +1,103 @@
+# On foot with the real character: walking, sprinting, jumping and turning the camera, in the wild and in a town.
+# The same ground twice: the second pass shows what stays once everything was seen.
+menu
+load AutoSave2
+nosave
+calm
+god 1
+wait 6
+profile on 1000 4
+begin still
+wait 5
+end
+wait 0.5
+begin spin_start
+spin 180 4
+spin -360 2
+end
+wait 0.5
+tele 112891,41840,4617
+wait 2
+begin walk1
+walk 20 111700,57000,5500
+end
+wait 0.5
+begin sprint1
+sprint 40 111700,57000,5500 110450,72644,6330
+end
+wait 0.5
+begin jump1
+hold IA_Move 0 1 0
+tap IA_Jump 0.2
+wait 1.2
+tap IA_Jump 0.2
+wait 1.2
+tap IA_Jump 0.2
+wait 1.2
+release all
+end
+wait 0.5
+begin spin_wild1
+spin 180 4
+spin -360 2
+end
+wait 0.5
+tele 87536,84174,16771
+wait 2
+begin town_walk1
+walk 20 82000,85500,16900
+end
+wait 0.5
+begin town_sprint1
+sprint 30 82000,85500,16900 76669,86879,17120
+end
+wait 0.5
+begin town_spin1
+spin 180 4
+spin -360 2
+end
+wait 0.5
+tele 112891,41840,4617
+wait 2
+begin walk2
+walk 20 111700,57000,5500
+end
+wait 0.5
+begin sprint2
+sprint 40 111700,57000,5500 110450,72644,6330
+end
+wait 0.5
+begin jump2
+hold IA_Move 0 1 0
+tap IA_Jump 0.2
+wait 1.2
+tap IA_Jump 0.2
+wait 1.2
+tap IA_Jump 0.2
+wait 1.2
+release all
+end
+wait 0.5
+begin spin_wild2
+spin 180 4
+spin -360 2
+end
+wait 0.5
+tele 87536,84174,16771
+wait 2
+begin town_walk2
+walk 20 82000,85500,16900
+end
+wait 0.5
+begin town_sprint2
+sprint 30 82000,85500,16900 76669,86879,17120
+end
+wait 0.5
+begin town_spin2
+spin 180 4
+spin -360 2
+end
+wait 0.5
+back
+gather
+quit

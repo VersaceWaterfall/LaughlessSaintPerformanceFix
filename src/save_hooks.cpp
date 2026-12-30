@@ -38,6 +38,7 @@ CollectFn g_collectOrig;
 wchar_t g_verifyPath[MAX_PATH];
 volatile LONG g_verifiedOk = 0;
 constexpr LONG kVerifyCount = 3;
+bool g_gatherOff = false, g_gatherOffKept = false;  // SaveGatherParallel is off on this PC: now / written to the state file
 constexpr int32_t kBigSave = 1 << 20;
 Memo g_memo;                    // only touched by the thread in g_active
 bool g_checkNames = false;      // compare every remembered name with a fresh conversion (while a save is verified)
@@ -102,7 +103,7 @@ void SaveVerifyCount()
     HANDLE f = CreateFileW(g_verifyPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
     char t[96]; DWORD w;
-    const int n = snprintf(t, sizeof t, "%08X %08X %s %ld\n", g_sites.stamp, g_sites.imageSize, LPF_VERSION, static_cast<long>(g_verifiedOk));
+    const int n = snprintf(t, sizeof t, "%08X %08X %s %ld %d\n", g_sites.stamp, g_sites.imageSize, LPF_VERSION, static_cast<long>(g_verifiedOk), g_gatherOffKept ? 1 : 0);
     WriteFile(f, t, static_cast<DWORD>(n), &w, nullptr);
     CloseHandle(f);
 }
@@ -176,11 +177,11 @@ bool HookSave(void* saveGame, Array* out)
         if (p.reuse) snprintf(kept, sizeof kept, " (%lld as kept of which %lld checked, %lld written anew of which %lld cannot be kept)", static_cast<long long>(p.reused),
                               static_cast<long long>(p.checked), static_cast<long long>(p.made), static_cast<long long>(p.lost));
         if (p.threads) snprintf(par, sizeof par, ", records %.1f ms by %d threads%s, %d buffers + check %.1f ms", p.ms - p.checkMs, p.threads, kept, p.pieces, p.checkMs);
-        char gather[200] = "";
+        char gather[260] = "";
         const GatherStats& g = LastGather();
         if (g_collectMs > 0 && g.jobs)
-            snprintf(gather, sizeof gather, "; of %d objects %d turned into bytes by %d threads, %d done both ways (%d differ), %.1f ms of it", g.jobs, g.moved, g.threads,
-                     g.equal + g.differ, g.differ, g.ms);
+            snprintf(gather, sizeof gather, "; of %d objects %d turned into bytes by %d threads, %d done both ways (%d differ), %.1f ms of it (threads %.1f, of which %d objects here; in place %.1f)", g.jobs, g.moved, g.threads,
+                     g.equal + g.differ, g.differ, g.ms, g.waitMs, g.mine, g.putMs);
         Log("[save] %.1f MB in %.1f ms (names: %lld reused, %lld converted%s)%s%s; collected before in %.1f ms (names: %lld reused%s)", out->num / 1e6, TicksToMs(t1 - t0),
             static_cast<long long>(hits), static_cast<long long>(misses), par,
             GetCurrentThreadId() == g_gameThread ? "" : " on a background thread", verify, g_collectMs, static_cast<long long>(g_collectHits), gather);
@@ -198,16 +199,34 @@ void NoteMismatch(const char* what)
     Log("[save] CHECK FAILED: %s differs from the game's own way. The game's own bytes are used, the save fixes are now OFF.", what);
 }
 
+bool SaveCheckPending() { return g_cfg.verifySaves == 1 && g_verifiedOk < kVerifyCount; }
+
+bool GatherIsOff() { return g_gatherOff; }
+#ifdef LPF_SELFTEST
+void GatherOffResetForTest() { g_gatherOff = g_gatherOffKept = false; }
+#endif
+void GatherOffForGood(bool now)
+{
+    if (now) g_gatherOff = true;
+    if (g_gatherOffKept) return;
+    g_gatherOffKept = true;
+    SaveVerifyCount();
+    if (!now) Log("[save] SaveGatherParallel will stay off on this PC from the next start of the game (LaughlessPerfFix.state remembers it); please report this.");
+}
+
 void SetVerifyState(const wchar_t* path)
 {
     lstrcpynW(g_verifyPath, path, MAX_PATH);
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
-    char t[128] = {}, ver[32] = {}; DWORD r = 0; unsigned stamp = 0, size = 0; long n = 0;
+    char t[128] = {}, ver[32] = {}; DWORD r = 0; unsigned stamp = 0, size = 0; long n = 0; int off = 0;
     ReadFile(f, t, sizeof t - 1, &r, nullptr);
     CloseHandle(f);
-    if (sscanf(t, "%x %x %31s %ld", &stamp, &size, ver, &n) == 4 && stamp == g_sites.stamp && size == g_sites.imageSize && !strcmp(ver, LPF_VERSION))
+    if (sscanf(t, "%x %x %31s %ld %d", &stamp, &size, ver, &n, &off) >= 4 && stamp == g_sites.stamp && size == g_sites.imageSize && !strcmp(ver, LPF_VERSION)) {
         g_verifiedOk = n;
+        g_gatherOff = g_gatherOffKept = off != 0;
+        if (off) Log("[save] SaveGatherParallel stays off on this PC: an earlier session found an object that gave other bytes, or a record that was not as expected (delete LaughlessPerfFix.state to try again)");
+    }
 }
 
 bool InstallSaveHooks(const Sites& s, char* why, size_t whyLen)

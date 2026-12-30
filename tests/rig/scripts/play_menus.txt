@@ -1,0 +1,365 @@
+# Menus: map, inventory and its tabs, journal, pause, settings, save menu, wait, the two wheels. Each three times:
+# the first time shows what loading a screen costs, the others what opening it costs.
+menu
+load AutoSave2
+nosave
+calm
+god 1
+wait 6
+profile on 1000 4
+begin map_open1
+key M
+wait 1.5
+end
+wait 0.5
+begin map_close1
+key Escape
+wait 1
+end
+wait 0.5
+begin inv_open1
+key Tab
+wait 1.2
+end
+wait 0.5
+begin tab_magic1
+key D
+wait 1
+end
+wait 0.5
+begin tab_map1
+key D
+wait 1
+end
+wait 0.5
+begin tab_quests1
+key D
+wait 1
+end
+wait 0.5
+begin tab_skills1
+key D
+wait 1
+end
+wait 0.5
+begin info_close1
+key Escape
+wait 1
+end
+wait 0.5
+begin journal1
+key J
+wait 1.2
+end
+wait 0.5
+begin journal_close1
+key Escape
+wait 1
+end
+wait 0.5
+begin pause_open1
+key Escape
+wait 1.2
+end
+wait 0.5
+begin settings1
+do W_NarrativeMenu_Pause_C.WBP_NarrativeButton_Settings HandleButtonClicked
+wait 1.2
+end
+wait 0.5
+begin set_video1
+key D
+wait 1
+end
+wait 0.5
+begin set_game1
+key D
+wait 1
+end
+wait 0.5
+begin set_input1
+key D
+wait 1
+end
+wait 0.5
+begin set_close1
+key Escape
+wait 1
+end
+wait 0.5
+begin save_menu1
+do W_NarrativeMenu_Pause_C.WBP_NarrativeButton_Save HandleButtonClicked
+wait 1.5
+end
+wait 0.5
+shot save_menu 1
+begin save_close1
+key Escape
+wait 1
+end
+wait 0.5
+ui
+begin pause_close1
+key Escape
+wait 1
+end
+wait 0.5
+ui
+begin wait_open1
+key T
+wait 1
+end
+wait 0.5
+begin wait_close1
+key Escape
+wait 0.8
+end
+wait 0.5
+begin wheel1
+key F 0.8
+wait 0.8
+end
+wait 0.5
+begin quick1
+key G 0.8
+wait 0.8
+end
+wait 0.5
+ui
+shot after_menus 1
+back
+begin map_open2
+key M
+wait 1.5
+end
+wait 0.5
+begin map_close2
+key Escape
+wait 1
+end
+wait 0.5
+begin inv_open2
+key Tab
+wait 1.2
+end
+wait 0.5
+begin tab_magic2
+key D
+wait 1
+end
+wait 0.5
+begin tab_map2
+key D
+wait 1
+end
+wait 0.5
+begin tab_quests2
+key D
+wait 1
+end
+wait 0.5
+begin tab_skills2
+key D
+wait 1
+end
+wait 0.5
+begin info_close2
+key Escape
+wait 1
+end
+wait 0.5
+begin journal2
+key J
+wait 1.2
+end
+wait 0.5
+begin journal_close2
+key Escape
+wait 1
+end
+wait 0.5
+begin pause_open2
+key Escape
+wait 1.2
+end
+wait 0.5
+begin settings2
+do W_NarrativeMenu_Pause_C.WBP_NarrativeButton_Settings HandleButtonClicked
+wait 1.2
+end
+wait 0.5
+begin set_video2
+key D
+wait 1
+end
+wait 0.5
+begin set_game2
+key D
+wait 1
+end
+wait 0.5
+begin set_input2
+key D
+wait 1
+end
+wait 0.5
+begin set_close2
+key Escape
+wait 1
+end
+wait 0.5
+begin save_menu2
+do W_NarrativeMenu_Pause_C.WBP_NarrativeButton_Save HandleButtonClicked
+wait 1.5
+end
+wait 0.5
+begin save_close2
+key Escape
+wait 1
+end
+wait 0.5
+begin pause_close2
+key Escape
+wait 1
+end
+wait 0.5
+begin wait_open2
+key T
+wait 1
+end
+wait 0.5
+begin wait_close2
+key Escape
+wait 0.8
+end
+wait 0.5
+begin wheel2
+key F 0.8
+wait 0.8
+end
+wait 0.5
+begin quick2
+key G 0.8
+wait 0.8
+end
+wait 0.5
+back
+begin map_open3
+key M
+wait 1.5
+end
+wait 0.5
+begin map_close3
+key Escape
+wait 1
+end
+wait 0.5
+begin inv_open3
+key Tab
+wait 1.2
+end
+wait 0.5
+begin tab_magic3
+key D
+wait 1
+end
+wait 0.5
+begin tab_map3
+key D
+wait 1
+end
+wait 0.5
+begin tab_quests3
+key D
+wait 1
+end
+wait 0.5
+begin tab_skills3
+key D
+wait 1
+end
+wait 0.5
+begin info_close3
+key Escape
+wait 1
+end
+wait 0.5
+begin journal3
+key J
+wait 1.2
+end
+wait 0.5
+begin journal_close3
+key Escape
+wait 1
+end
+wait 0.5
+begin pause_open3
+key Escape
+wait 1.2
+end
+wait 0.5
+begin settings3
+do W_NarrativeMenu_Pause_C.WBP_NarrativeButton_Settings HandleButtonClicked
+wait 1.2
+end
+wait 0.5
+begin set_video3
+key D
+wait 1
+end
+wait 0.5
+begin set_game3
+key D
+wait 1
+end
+wait 0.5
+begin set_input3
+key D
+wait 1
+end
+wait 0.5
+begin set_close3
+key Escape
+wait 1
+end
+wait 0.5
+begin save_menu3
+do W_NarrativeMenu_Pause_C.WBP_NarrativeButton_Save HandleButtonClicked
+wait 1.5
+end
+wait 0.5
+begin save_close3
+key Escape
+wait 1
+end
+wait 0.5
+begin pause_close3
+key Escape
+wait 1
+end
+wait 0.5
+begin wait_open3
+key T
+wait 1
+end
+wait 0.5
+begin wait_close3
+key Escape
+wait 0.8
+end
+wait 0.5
+begin wheel3
+key F 0.8
+wait 0.8
+end
+wait 0.5
+begin quick3
+key G 0.8
+wait 0.8
+end
+wait 0.5
+back
+back
+gather
+quit

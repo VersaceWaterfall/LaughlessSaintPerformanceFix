@@ -1,0 +1,92 @@
+# Weather and time of day: each kind of weather comes in within 3 seconds, twice where it rains, then night, dawn and noon.
+menu
+load AutoSave2
+nosave
+calm
+god 1
+wait 6
+profile on 1000 4
+begin base
+wait 3
+end
+wait 0.5
+begin Rain_Thunderstorm_0
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+shot storm 1
+begin Clear_Skies_1
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Clear_Skies Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 6
+end
+wait 0.5
+begin Rain_Thunderstorm_2
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Thunderstorm Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin Foggy_3
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Foggy Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 6
+end
+wait 0.5
+begin Rain_Light_4
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain_Light Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin Clear_Skies_5
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Clear_Skies Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 6
+end
+wait 0.5
+begin Rain_6
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin Overcast_7
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Overcast Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 6
+end
+wait 0.5
+begin Rain_8
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Rain Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 9
+end
+wait 0.5
+begin Partly_Cloudy_9
+do Ultra_Dynamic_Weather_C Change_Weather New_Weather_Type=obj:Partly_Cloudy Time_To_Transition_To_New_Weather_(Seconds)=3
+wait 6
+end
+wait 0.5
+begin night_0
+time 2300
+wait 6
+end
+wait 0.5
+shot night 1
+begin dawn_1
+time 600
+wait 6
+end
+wait 0.5
+begin noon_2
+time 1200
+wait 6
+end
+wait 0.5
+begin night_3
+time 2300
+wait 6
+end
+wait 0.5
+begin noon_4
+time 1200
+wait 6
+end
+wait 0.5
+back
+gather
+quit

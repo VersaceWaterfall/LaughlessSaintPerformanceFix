@@ -1,0 +1,67 @@
+# Fast travel to three places and back, a quick save and a quick load. Autosaves stay on, as in play.
+menu
+load AutoSave2
+calm
+god 1
+wait 6
+profile on 1000 4
+begin travel1
+travel 0
+settle 40
+wait 6
+end
+wait 0.5
+where
+shot travel 1
+begin travel2
+travel 1
+settle 40
+wait 6
+end
+wait 0.5
+where
+begin travel3
+travel 0
+settle 40
+wait 6
+end
+wait 0.5
+where
+begin travel4
+travel 2
+settle 40
+wait 6
+end
+wait 0.5
+where
+back
+begin quicksave1
+key F5
+wait 4
+end
+wait 0.5
+begin quickload1
+key F9
+wait 3
+settle 60
+wait 6
+end
+wait 0.5
+where
+ui
+begin quicksave2
+key F5
+wait 4
+end
+wait 0.5
+begin quickload2
+key F9
+wait 3
+settle 60
+wait 6
+end
+wait 0.5
+where
+back
+gather
+quit

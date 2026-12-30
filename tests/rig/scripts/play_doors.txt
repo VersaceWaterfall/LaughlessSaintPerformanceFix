@@ -1,0 +1,191 @@
+# Doors: open one, walk in, look around, walk out. Three ruins and three shacks.
+menu
+load AutoSave2
+nosave
+calm
+god 1
+wait 6
+profile on 1000 4
+back
+nearest BP_Door_Ruins_C 0
+tele sel 600
+approach 180 i
+begin open_ruins1
+key E 0.15
+wait 2
+end
+wait 0.5
+shot door_ruins 1
+begin in_ruins1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_ruins1
+spin 180 2
+end
+wait 0.5
+shot inside_ruins 1
+where
+begin out_ruins1
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+nearest BP_Door_Shack_C 0
+tele sel 600
+approach 180 i
+begin open_shack1
+key E 0.15
+wait 2
+end
+wait 0.5
+shot door_shack 1
+begin in_shack1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_shack1
+spin 180 2
+end
+wait 0.5
+shot inside_shack 1
+where
+begin out_shack1
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+nearest BP_Door_Ruins_C 1
+tele sel 600
+approach 180 i
+begin open_ruins2
+key E 0.15
+wait 2
+end
+wait 0.5
+begin in_ruins2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_ruins2
+spin 180 2
+end
+wait 0.5
+begin out_ruins2
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+nearest BP_Door_Shack_C 1
+tele sel 600
+approach 180 i
+begin open_shack2
+key E 0.15
+wait 2
+end
+wait 0.5
+begin in_shack2
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_shack2
+spin 180 2
+end
+wait 0.5
+begin out_shack2
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+nearest BP_Door_Ruins_C 2
+tele sel 600
+approach 180 i
+begin open_ruins3
+key E 0.15
+wait 2
+end
+wait 0.5
+begin in_ruins3
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_ruins3
+spin 180 2
+end
+wait 0.5
+begin out_ruins3
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+nearest BP_Door_Shack_C 2
+tele sel 600
+approach 180 i
+begin open_shack3
+key E 0.15
+wait 2
+end
+wait 0.5
+begin in_shack3
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+begin look_shack3
+spin 180 2
+end
+wait 0.5
+begin out_shack3
+spin 180 1
+hold IA_Move 0 1 0
+wait 4
+release IA_Move
+wait 1
+end
+wait 0.5
+back
+back
+gather
+quit

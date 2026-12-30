@@ -82,6 +82,7 @@ struct Job {
     SRWLOCK lock; int placed; int64_t total; volatile LONG copying;
     Piece** ready; int32_t* at;  // at[chunks] = the end
     Piece* spare;
+    const int32_t* size;         // SaveKeepBuffers: what each chunk took in the save before (0 = not known); nullptr = off
     // SaveReuse
     bool reuse; int turn;
     volatile LONG wrong;  // a kept record's bytes are not what the game's code makes of it
@@ -258,6 +259,18 @@ void Place(int chunk, Piece* p)
     ReleaseSRWLockExclusive(&j.lock);
 }
 
+// SaveKeepBuffers: the piece gets room for what this chunk took in the save before, in one step and with nothing to move. (A
+// buffer that has to grow while it is written moves what is in it each time, and a fresh one is fresh memory from Windows.)
+void Reserve(Piece* p, int chunk)
+{
+    const int32_t want = g_job.size ? g_job.size[chunk] : 0;
+    if (want <= 0 || p->bytes.max >= want) return;
+    if (p->bytes.data) reinterpret_cast<FreeFn>(g_sites.free)(p->bytes.data);
+    p->bytes = {};
+    reinterpret_cast<GrowFn>(g_sites.grow)(1, 1, want + want / 16 + 1024, &p->bytes, &p->bytes.num, &p->bytes.max);
+    p->bytes.num = 0;
+}
+
 void Work(Worker& w)
 {
     if (!Open(w)) InterlockedExchange(&g_job.failed, 1);
@@ -266,6 +279,7 @@ void Work(Worker& w)
         if (c >= g_job.chunks) break;
         Piece* p = TakePiece();
         if (!p) { InterlockedExchange(&g_job.failed, 1); break; }
+        Reserve(p, c);
         if (g_job.reuse) WriteChunkReuse(w, c, &p->bytes);
         else WriteChunk(w.mem, w.fast, w.slot, c, &p->bytes);
 #ifdef LPF_BENCH
@@ -472,12 +486,13 @@ bool SpotCheck()
 bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* fast, void* proxy, void* mem, int count)
 {
     // The valid entries, in the map's order.
-    static int32_t *index = nullptr, *at = nullptr; static Piece** ready = nullptr; static int room = 0;
+    static int32_t *index = nullptr, *at = nullptr, *size = nullptr; static Piece** ready = nullptr; static int room = 0;
     if (count > room) {
         free(index); free(at); free(ready);
         room = count + count / 4;
         index = static_cast<int32_t*>(malloc(static_cast<size_t>(room) * 4));
         at = static_cast<int32_t*>(malloc((static_cast<size_t>(room) / kPairs + 2) * 4));
+        free(size); size = static_cast<int32_t*>(calloc(static_cast<size_t>(room) / kPairs + 2, 4));  // (nullptr: nothing is reserved)
         ready = static_cast<Piece**>(malloc((static_cast<size_t>(room) / kPairs + 2) * 8));
         if (!index || !at || !ready) { free(index); free(at); free(ready); index = at = nullptr; ready = nullptr; room = 0; return false; }
     }
@@ -510,6 +525,8 @@ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* 
     j.index = index; j.count = count; j.chunks = (count + kPairs - 1) / kPairs;
     j.out = out; j.next = 0; j.failed = 0; j.hits = 0; j.misses = 0;
     j.placed = 0; j.total = out->num; j.copying = 0; j.ready = ready; j.at = at;
+    const bool keepBuffers = g_cfg.saveReserve && g_cfg.saveKeepBuffers;  // (the second: the test rig's switch)
+    j.size = keepBuffers ? size : nullptr;
     memset(ready, 0, static_cast<size_t>(j.chunks) * 8);
     j.reuse = ReadyToReuse(slots, bits);
     j.turn = g_saveTurn++; j.wrong = 0; j.reused = 0; j.made = 0; j.lost = 0; j.checked = 0;
@@ -524,10 +541,12 @@ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* 
     // Pieces left over after a failure go back to the spare ones.
     for (int c = 0; c < j.chunks; ++c) if (ready[c]) { ready[c]->next = j.spare; j.spare = ready[c]; ready[c] = nullptr; }
     // A few buffers are kept for the next save. (If Windows takes the processor from a thread, the pieces behind its one pile up.)
-    int kept = 0;
+    // SaveKeepBuffers: all of them up to 64 and 48 MB, so that a save finds its buffers made and big enough.
+    int kept = 0; int64_t keptBytes = 0;
     for (Piece** link = &j.spare; *link;) {
         Piece* p = *link;
-        if (++kept <= 3 * (seats + 1)) { link = &p->next; continue; }
+        keptBytes += p->bytes.max;
+        if (keepBuffers ? ++kept <= 64 && keptBytes <= (48ll << 20) : ++kept <= 3 * (seats + 1)) { link = &p->next; continue; }
         *link = p->next;
         if (p->bytes.data) reinterpret_cast<FreeFn>(g_sites.free)(p->bytes.data);
         free(p);
@@ -535,6 +554,7 @@ bool WriteMap(void* prop, void* slot, uint8_t* map, const void* defaults, void* 
     if (j.wrong) { g_why = "a check failed"; NoteMismatch("a record kept from the save before"); DropKept(); return undo(); }
     if (j.failed || j.placed != j.chunks) return undo();
     at[j.chunks] = static_cast<int32_t>(j.total);
+    if (size) for (int c = 0; c < j.chunks; ++c) size[c] = at[c + 1] - at[c];
     out->num = static_cast<int32_t>(j.total);
     At<int64_t>(mem, kMemOffset) = j.total;
     g_last.threads = seats + 1; g_last.chunks = j.chunks;

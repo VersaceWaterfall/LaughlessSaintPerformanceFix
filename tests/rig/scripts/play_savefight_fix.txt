@@ -1,0 +1,202 @@
+# The autosave frame in real play, after a fight: sections A = switch off, B = switch on (fix), order A B B A A B B A.
+# Each section is one fight, the save the game makes after it, and one more asked for.
+menu
+load AutoSave2
+calm
+god 1
+wait 6
+autosave
+wait 3
+autosave
+wait 3
+autosave
+wait 3
+autosave
+wait 3
+fix Fixes.SaveNameCache=0
+fix Fixes.SaveReserve=0
+fix Fixes.SaveParallel=0
+fix Fixes.SaveReuse=0
+wait 1.5
+autosave
+wait 3
+back
+tele 112891,41840,4617
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin A1
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=1
+fix Fixes.SaveReserve=1
+fix Fixes.SaveParallel=1
+fix Fixes.SaveReuse=1
+wait 1.5
+autosave
+wait 3
+back
+tele 114783,98346,4858
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin B1
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=1
+fix Fixes.SaveReserve=1
+fix Fixes.SaveParallel=1
+fix Fixes.SaveReuse=1
+wait 1.5
+autosave
+wait 3
+back
+tele 111700,57000,5500
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin B2
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=0
+fix Fixes.SaveReserve=0
+fix Fixes.SaveParallel=0
+fix Fixes.SaveReuse=0
+wait 1.5
+autosave
+wait 3
+back
+tele 115978,69295,5444
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin A2
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=0
+fix Fixes.SaveReserve=0
+fix Fixes.SaveParallel=0
+fix Fixes.SaveReuse=0
+wait 1.5
+autosave
+wait 3
+back
+tele 110450,72644,6330
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin A3
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=1
+fix Fixes.SaveReserve=1
+fix Fixes.SaveParallel=1
+fix Fixes.SaveReuse=1
+wait 1.5
+autosave
+wait 3
+back
+tele 115483,76805,4683
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin B3
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=1
+fix Fixes.SaveReserve=1
+fix Fixes.SaveParallel=1
+fix Fixes.SaveReuse=1
+wait 1.5
+autosave
+wait 3
+back
+tele 114565,92443,5122
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin B4
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+fix Fixes.SaveNameCache=0
+fix Fixes.SaveReserve=0
+fix Fixes.SaveParallel=0
+fix Fixes.SaveReuse=0
+wait 1.5
+autosave
+wait 3
+back
+tele 113234,91903,4952
+settle 30
+wait 2
+hostile 0
+tele sel 900
+approach 600
+do pc HFEquipAndWieldFavorite Favorite=mine:Weapon_UNI_GodsbloodDagger_C
+wait 1.2
+begin A4
+fight 20
+untilpeace 20
+wait 8
+autosave
+wait 3
+end
+back
+gather
+quit

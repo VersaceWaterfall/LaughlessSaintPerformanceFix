@@ -1,5 +1,28 @@
 # Changes
 
+## 2.3.0 (30 December 2026)
+
+* New: `SaveGatherParallel`. Before a save is written the game turns every character, container and other object near you into save data, one after the other on the game thread: two thirds of what 2.2 left of an
+  autosave's frame. That part now runs on the save threads once the game has gone through all of them. The objects' own "prepare for save" events stay where they were.
+  The frame of an autosave, 2.2 against 2.3: 28.3 -> 24.1 ms on a road, 49.5 -> 38.5 ms in a town. The save file is the same.
+  Safeguards: only kinds of objects whose data is plain and whose code was read; in the first save of a session every such object is done both ways and compared, after that 1 in 32; a kind that ever gives other bytes
+  is left to the game, and the setting then stays off on that PC; in the first three big saves on each game version nothing is moved at all. The second autosave of a session is therefore about 8 ms longer than in 2.2, once.
+  [Details](docs/findings.md#11-collecting-on-several-threads-save_gathercpp-since-23).
+* `SaveReserve` now also keeps the buffers a save is written into from one save to the next: 1.9 ms of the numbers above. About 16 MB of memory.
+* Measured for the first time: play instead of travel. The test rig can now play the character (menus, walking, fights, doors, chests, dialogue, quick save and load): `tests/rig/play.cpp`, scripts `tests/rig/scripts/play_*.txt`.
+  The game saves the moment a fight ends: that frame is 144-155 ms in the game as it is and about 30 ms with the fix. On foot and at doors the long frames are gone (sprinting through a town: 61 -> 15 ms).
+  Menus are not helped: opening the map is 50-110 ms every time, the save menu 62-75 ms. [The table](docs/findings.md#12-real-play-measured-for-23).
+* The experiment of 2.2 is this release's `SaveGatherParallel`; `experiments/` has nothing in it at the moment.
+* Found, not changed yet: with `GpuBatching` closing the map takes about 10 ms longer and now and then adds a frame of 62-66 ms (one of its four engine settings, worth about 1 % of the FPS; so since 2.0).
+* The offline test (`tests/selftest.exe`) failed one check when Windows loaded the game's exe at an unusual address: the test's own made-up code found no free memory next to it. A fault of the test, found while
+  building this release; it now searches further, and `selftest ... elsewhere` runs it at such an address on purpose.
+
+Checked before release: in 78 test sessions (about six hours) 541 saves were compared in full with the game's own way, all identical, and 898,875 objects were done both ways, none different; no crash. Of that with the final code:
+125 saves and 70,895 objects. Offline test: 35 checks, 20 planted bugs caught. The whole-map flight and the ride against 2.2 showed no difference that holds; they were run before the last changes to the safeguards, the
+autosave timing after them.
+
+Not tested: bosses, quest scenes, co-op, other PCs. Built and tested in one night by an AI; a second AI reader reviewed the new save code once and its findings were fixed. No human has read it.
+
 ## 2.2.0 (29 December 2026)
 
 * New: `SaveReuse`. At every autosave the game wrote all 15,000+ records of a save again, though nearly all of them were unchanged. A record that is byte for byte what it was at the last save now gets the bytes it got then.

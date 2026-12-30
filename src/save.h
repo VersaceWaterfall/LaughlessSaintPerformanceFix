@@ -94,8 +94,17 @@ struct GatherStats {  // of the last collecting
     int moved;                // objects turned into bytes by this code, after the game went through all actors
     int equal, differ;        // objects done both ways: same bytes / other bytes (the game's are used)
     int dropped, early;       // records the game did not keep; objects done at once because the game needed the bytes
-    double ms;
+    int misplaced;            // records that were not as expected (see CheckPlaces): must stay 0
+    double ms;                // of the collecting: the time for all that at its end ...
+    double waitMs, putMs;     // ... of which the threads' work, and putting the bytes in place
+    int mine;                 // objects the game thread did itself in that time
 };
+bool GatherIsOff();              // an earlier session, or this one, found a reason to leave SaveGatherParallel off on this PC (kept in the state file)
+void GatherOffForGood(bool now = true);  // `now`: from this moment; otherwise from the next start of the game
+#ifdef LPF_SELFTEST
+void GatherOffResetForTest();
+#endif
+bool SaveCheckPending();         // VerifySaves=1 and the first big saves on this game build are not yet all compared as a whole
 void BeginGather();              // around the game's collecting function, on its thread, while it holds g_active
 void EndGather();
 void StopGather();               // another collecting or save starts inside this one: what was left for later is done now
