@@ -12,6 +12,8 @@ namespace lpf {  // test entries of save_gather.cpp and save_parallel.cpp (LPF_S
 extern bool (*g_gatherAdmit)(void* cls, void* fn);
 extern void* g_gatherTest[8];
 extern void (*g_helperInit)();
+bool QuietFreeIdle();      // fix_quiet_free.cpp
+void HoldQuietFree(bool hold);
 }
 
 namespace {
@@ -596,6 +598,50 @@ void Test()
 
 }  // namespace
 
+// SaveQuietFinish, with the allocator's own function for big blocks (12e3a40) and real memory from Windows.
+void QuietFree()
+{
+    puts("-- big blocks go back to Windows on a thread of ours (SaveQuietFinish)");
+    CHECK(InstallQuietFree(), "the two places in the allocator are found and redirected");
+    struct { struct { void* at; size_t size; } block[64]; int32_t n; size_t total; } cache = {};
+    auto give = [&](void* p, size_t size) {
+        Fn<void (*)(void*, void*, size_t, uint32_t, uint32_t, void*, int32_t*, size_t*, bool)>(0x12E3A40)(nullptr, p, size, 64, 64u << 20, cache.block, &cache.n, &cache.total, false);
+    };
+    auto make = [](size_t size) { return VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); };
+    auto there = [](void* p) { MEMORY_BASIC_INFORMATION m; return VirtualQuery(p, &m, sizeof m) && m.State != MEM_FREE; };
+    auto idle = [] { for (int i = 0; i < 5000 && !QuietFreeIdle(); ++i) Sleep(1); return QuietFreeIdle(); };
+    const size_t big = 60u << 20, small = 12u << 20;
+    g_cfg.saveQuietFinish = 0;
+    void* a = make(big); give(a, big);
+    CHECK(!there(a), "switched off: a block of 60 MB is gone when the allocator's function returns, as in the game");
+    g_cfg.saveQuietFinish = 1;
+    HoldQuietFree(true);
+    void* b[6]; for (void*& p : b) { p = make(big); memset(p, 1, 1 << 20); }
+    for (void* p : b) give(p, big);
+    int waiting = 0; for (void* p : b) waiting += there(p);
+    CHECK(waiting == 4 && there(b[0]) && !there(b[4]) && !there(b[5]), "switched on: 4 of 6 such blocks wait (at most 256 MB), their addresses stay taken; the others go at once");
+    HoldQuietFree(false);
+    bool gone = idle(); for (void* p : b) gone = gone && !there(p);
+    CHECK(gone, "... and a moment later all are gone");
+    void* c[8]; for (void*& p : c) { p = make(small); give(p, small); }
+    const bool emptied = idle(); int left = 0; for (void* p : c) left += there(p);
+    CHECK(emptied && left == 5 && cache.n == 5 && cache.total == 5 * small && !there(c[0]) && !there(c[2]) && there(c[3]) && cache.block[0].at == c[3],
+          "blocks of 12 MB: the allocator keeps the newest 5 (64 MB), those it pushes out are gone");
+    HoldQuietFree(true);
+    void* d = make(big); give(d, big);
+    void* e = make(big);
+    CHECK(there(d) && e != d, "a block that waits is not handed out again by Windows");
+    // No memory: the allocator's own function asks for more than Windows can give, while d waits and our thread is held for 50 ms.
+    HANDLE go = CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(50); HoldQuietFree(false); return 0; }, nullptr, 0, nullptr);
+    int32_t none = 0; size_t nothing = 0;
+    void* f = Fn<void* (*)(void*, size_t, uint32_t, void*, void*, int32_t*, size_t*)>(0x12DBD60)(nullptr, static_cast<size_t>(1) << 50, 64u << 20, cache.block, cache.block, &none, &nothing);
+    CHECK(!f && !there(d), "when Windows has no memory left, the waiting blocks are gone before the allocator gives up");
+    WaitForSingleObject(go, INFINITE); CloseHandle(go);
+    HoldQuietFree(false); idle();
+    VirtualFree(e, 0, MEM_RELEASE);
+    for (int i = 0; i < cache.n; ++i) VirtualFree(cache.block[i].at, 0, MEM_RELEASE);
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -733,6 +779,14 @@ int main(int argc, char** argv)
         one("another kind of archive", [](Archive& w, Archive&) { At<void*>(&w, 0) = otherVt; });
         g_objVt[0xC8 / 8] = reinterpret_cast<void*>(&ReplaySerialize);
     }
+    {   // SaveWarmup makes the archives of a save by itself. Compared here with those the game's SaveGameToMemory has just made.
+        static int match; match = -1;
+        g_objVt[0xC8 / 8] = reinterpret_cast<void*>(+[](void*, void* ar) { match = WarmArchivesMatch(At<void*>(ar, 0x90), ar); });
+        Run r = Save(); Release(r);
+        CHECK(match == 1, "the archives of SaveWarmup are in the state of the save's own (%d)", match);
+        g_objVt[0xC8 / 8] = reinterpret_cast<void*>(&ReplaySerialize);
+    }
+    QuietFree();
     gt::Test();
     puts("-- a wrong save must be caught");
     {

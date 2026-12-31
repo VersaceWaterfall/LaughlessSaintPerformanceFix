@@ -49,6 +49,7 @@ constexpr int kMinPairs = 2000, kPairs = 64, kMaxHelpers = 15;
 constexpr size_t kFieldClass = 8, kFieldNext = 0x18, kElemSize = 0x34, kPropOffset = 0x44, kStructOf = 0x70, kArrayInner = 0x78;
 constexpr size_t kClassName = 8, kObjectName = 0x18, kSuper = 0x40, kChildProps = 0x50, kStructSize = 0x58;
 constexpr int kNameSlot = 0x168 / 8;
+constexpr int kRecordMap = 0x38;                     // UNarrativeSave::RecordMap
 
 MapFn g_mapOrig;
 CtorFn g_archiveCtor, g_archiveDtor, g_proxyDtor, g_fastDtor;
@@ -70,7 +71,8 @@ struct Worker {
     Memo memo; void* slot = nullptr;
     Array one = {};  // SaveReuse: a single record, for the check
 };
-Worker g_worker[kMaxHelpers + 1];  // 0 = the game thread
+constexpr int kWarm = kMaxHelpers + 1;
+Worker g_worker[kMaxHelpers + 2];  // 0 = the game thread, kWarm = SaveWarmup
 
 struct Job {
     void *prop, *slot, *mainMem, *mainProxy, *mainFast;
@@ -124,19 +126,20 @@ bool Open(Worker& w)
     At<void**>(w.mem, 0) = g_sites.writerVt;
     g_setSaving(w.mem, 1);
     reinterpret_cast<BoolFn>(BoolSlot(w.mem, 0xF8))(w.mem, 1);  // SetIsPersistent
-    memcpy(w.mem + kState, static_cast<uint8_t*>(g_job.mainMem) + kState, kStateLen);
-    reinterpret_cast<ProxyFn>(g_sites.proxyCtor)(w.proxy, w.mem, At<uint8_t>(g_job.mainProxy, 0x98));
+    const bool warm = &w == &g_worker[kWarm];  // SaveWarmup: there is no save whose state could be taken over; see Warm
+    if (!warm) memcpy(w.mem + kState, static_cast<uint8_t*>(g_job.mainMem) + kState, kStateLen);
+    reinterpret_cast<ProxyFn>(g_sites.proxyCtor)(w.proxy, w.mem, warm ? 0 : At<uint8_t>(g_job.mainProxy, 0x98));
     // As UNarrativeSave::Serialize does it. Its own name cache (+A0, +A8) stays off: the memo does the same.
     g_fastCtor(w.fast, w.proxy, 0);
     At<void**>(w.fast, 0) = g_fastVt;
     At<int32_t>(w.fast, 0xD4) = 0x80; At<int32_t>(w.fast, 0xD8) = -1;
     g_wrapCtor(w.wrap, w.fast);
     w.slot = At<void*>(w.wrap, 0x18);
-    w.memo.Reset();
+    if (!warm) w.memo.Reset();
     At<uint8_t>(w.fast, kGuard) &= 0xFE;
     memcpy(w.memState, w.mem + kState, 8); memcpy(w.proxyState, w.proxy + kState, 8); memcpy(w.fastState, w.fast + kState, 8);
     // The state must be the one of the save's own archives.
-    const bool same = SameState(w.proxy, g_job.mainProxy) && SameState(w.fast, g_job.mainFast);
+    const bool same = warm || (SameState(w.proxy, g_job.mainProxy) && SameState(w.fast, g_job.mainFast));
     if (!same) g_why = "the state of the archives";
     PropScope map = {w.fast, g_job.prop};
     g_push(&map);
@@ -451,6 +454,73 @@ bool ReadyToReuse(int slots, const uint32_t* bits)
     return true;
 }
 
+// ---- SaveWarmup ----
+// The class's map property at the place of UNarrativeSave::RecordMap. What is in the map is checked by CheckLayout.
+void* RecordMapOf(Worker& w, const void* cls)
+{
+    for (int depth = 0; cls && depth < 8; ++depth, cls = Read<void*>(cls, kSuper)) {
+        int n = 0;
+        for (void* f = Read<void*>(cls, kChildProps); f && n < 500; f = Read<void*>(f, kFieldNext), ++n)
+            if (Read<int32_t>(f, kPropOffset) == kRecordMap && Read<int32_t>(f, kElemSize) == 0x50 && IsClass(w, f, "MapProperty")) return f;
+    }
+    return nullptr;
+}
+
+// Fills g_kept as a save does, with the same code on the same kind of archives, one record after the other. No save is under way,
+// so nothing is copied from its archives: they are made as SaveGameToMemory and UNarrativeSave::Serialize make theirs, and their
+// state is noted with the kept bytes. A save whose own archives are in another state lets go of all of it (ReadyToReuse).
+WarmResult Warm(void* save, double ms, WarmState& s)
+{
+    const int64_t end = Now() + static_cast<int64_t>(ms / TicksToMs(1));
+    Worker& w = g_worker[kWarm];
+    Job& j = g_job;
+    const void* cls = At<void*>(save, 0x10);
+    if (s.save != save || s.cls != cls) { s = WarmState(); s.save = save; s.cls = cls; s.turn = g_saveTurn; }
+    // A save whose map went through WriteMap has done the rest. (One written the game's own way does not count; the warm-up goes on.)
+    if (s.turn != g_saveTurn) { s.why = "a save was made meanwhile"; return WarmResult::stopped; }
+    if (!s.prop) {
+        j.prop = nullptr;
+        w.memo.Reset();  // from here on it is kept from frame to frame: the text of a name never changes
+        Open(w);
+        s.prop = RecordMapOf(w, cls);
+        if (!Close(w) || !s.prop) { s.why = "no map of records"; return WarmResult::stopped; }
+    }
+    uint8_t* map = static_cast<uint8_t*>(save) + kRecordMap;
+    const int slots = At<int32_t>(map, 8);
+    // The same conditions as in HookMap and WriteMap.
+    if (slots - At<int32_t>(map, 0x34) < kMinPairs) { s.why = "a small save"; return WarmResult::stopped; }
+    if ((At<uint8_t>(s.prop, kMapFlags) & 1) || (At<uint64_t>(s.prop, kPropFlags) & kOverridable) || slots > At<int32_t>(map, 0x28)) { s.why = "the map is not as expected"; return WarmResult::stopped; }
+    const uint32_t* bits = At<uint32_t*>(map, 0x20) ? At<uint32_t*>(map, 0x20) : reinterpret_cast<uint32_t*>(map + 0x10);
+    j.prop = s.prop; j.data = At<uint8_t*>(map, 0); j.stride = At<int32_t>(s.prop, kStride); j.valueOffset = At<int32_t>(s.prop, kValueOffset);
+    Open(w);
+    j.mainMem = w.mem; j.mainProxy = w.proxy; j.mainFast = w.fast;
+    const bool ready = ReadyToReuse(slots, bits);
+    void *key = At<void*>(j.prop, kKeyProp), *value = At<void*>(j.prop, kValueProp);
+    int at = s.place;
+    for (; ready && at < slots; ++at) {
+        if (!(bits[at >> 5] >> (at & 31) & 1)) continue;
+        if (Now() >= end) break;
+        uint8_t *pair = j.data + static_cast<int64_t>(at) * j.stride, *record = pair + j.valueOffset;
+        reuse::Kept*& k = g_kept[at];
+        if (k && reuse::Unchanged(k, pair, record)) { ++s.same; continue; }
+        w.one.num = 0;
+        At<Array*>(w.mem, kMemArray) = &w.one; At<int64_t>(w.mem, kMemOffset) = 0;
+        WriteItem(w.fast, w.slot, key, pair);
+        WriteItem(w.fast, w.slot, value, record);
+        k = reuse::Keep(g_heap, k, pair, record, w.one.data, static_cast<uint32_t>(w.one.num));
+        ++s.made;
+    }
+    s.place = at;
+    const bool clean = Close(w);
+    j.mainMem = j.mainProxy = j.mainFast = nullptr;
+    if (!clean) { DropKept(); s.why = g_why; return WarmResult::stopped; }
+    if (!ready) { s.why = "SaveReuse cannot be used"; return WarmResult::stopped; }
+    if (at < slots) return WarmResult::more;
+    if (w.one.data) reinterpret_cast<FreeFn>(g_sites.free)(w.one.data);
+    w.one = {};
+    return WarmResult::done;
+}
+
 // Two pieces once more, on this thread, through the save's own archives (writing into a spare array meanwhile) and with every
 // name converted the game's own way: what the game would have written there.
 void* volatile g_rawMem = nullptr;
@@ -611,6 +681,28 @@ int RunHelpers(void (*task)(int))
     g_task = nullptr;
     return seats + 1;
 }
+WarmResult WarmRecords(void* save, double ms, WarmState& s)
+{
+    const LONG tid = static_cast<LONG>(GetCurrentThreadId());
+    if (static_cast<DWORD>(tid) != g_gameThread || !g_mapOrig || !g_cfg.saveParallel || !g_cfg.saveReuse || g_broken) return WarmResult::later;
+    if (InterlockedCompareExchange(&g_active, tid, 0) != 0) return WarmResult::later;  // a save holds it, or a collecting
+    if (g_broken) { InterlockedExchange(&g_active, 0); return WarmResult::later; }  // set by another thread since the look above
+    g_busy = true;  // a map inside a record is written the game's own way, as in a save
+    const WarmResult r = Warm(save, ms, s);
+    g_busy = false;
+    InterlockedExchange(&g_active, 0);
+    return r;
+}
+#ifdef LPF_SELFTEST
+bool WarmArchivesMatch(void* mem, void* proxy)
+{
+    Worker& w = g_worker[kWarm];
+    g_job.prop = nullptr;
+    Open(w);
+    const bool same = SameState(w.mem, mem) && SameState(w.proxy, proxy);
+    return Close(w) && same;
+}
+#endif
 void DropKeptRecords() { DropKept(); }
 const void* RecordMapProperty() { return g_layoutOk ? g_layoutOf : nullptr; }
 const ParallelStats& LastParallel() { return g_last; }

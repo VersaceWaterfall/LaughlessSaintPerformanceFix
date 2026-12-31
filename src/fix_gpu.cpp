@@ -10,6 +10,10 @@
 //   been empty for 20 frames and often fetches a new one a moment later: about 20 ms for the fetching and 14 ms for the giving back,
 //   again and again while travelling. With this on an empty pool stays (for a million frames) and is used again. Only while at
 //   least 1 GB of the video memory Windows grants the game is free: closer to the limit empty pools go back as before.
+// KeepFrameMemory: the renderer's scratch memory grows by a block of 128 MB when a frame needs a little more, and the block goes back after
+//   16 frames without use: about once in 15 seconds of travelling, in turns. With this on a block only goes back after 100,000 frames
+//   without use, whatever the video memory. The engine reads this number once, when it makes the cache of these blocks at start-up, so
+//   it is put into the code that reads it, and a change in the ini counts from the next start.
 // GpuBatching without kept pools makes more long frames than the plain game, so it is only on together with them.
 // SmallLookChanges (off by default): the upscaler keeps its history at the resolution of the screen instead of twice that, and the
 //   sun's shadow map is a little coarser. Only changes the values that belong to the highest quality in the menu.
@@ -102,10 +106,20 @@ void CleanUp(void* allocator, uint64_t frames, bool all)
     if (!g_adapter) g_adapter = At<IDXGIAdapter*>(At<void*>(At<void*>(allocator, 0xA8), 0x10), 0x228);  // device, engine adapter, Windows' adapter
     g_cleanUp(allocator, g_keepPools && frames == 20 ? 1000000 : frames, all);
 }
+
+void KeepFrameMemory()
+{
+    // The start values of the cache: four settings are read one after the other, the last one is the number of frames (+14h).
+    uint8_t* fn = FindCode("scratch memory cache", 0x3EA1AF0, "8B 05 ?? ?? ?? ?? C1 E0 14 48 98 48 89 41 08 8B 05 ?? ?? ?? ?? 89 41 1C 8B 05 ?? ?? ?? ?? 89 41 18 "
+        "8B 05 ?? ?? ?? ?? 89 41 14 48 8B C1 48 C7 01 00 00 00 00 66 C7 41 20 01 00 C7 41 10 00 00 01 00 C3");
+    static const uint8_t code[9] = {0xC7, 0x41, 0x14, 0xA0, 0x86, 0x01, 0x00, 0x66, 0x90};  // mov dword [rcx+14h],100000; nop
+    Log(fn && WriteCode(fn + 0x21, code, sizeof code) ? "[gpu] installed: KeepFrameMemory, scratch blocks stay for 100000 frames" : "[gpu] KeepFrameMemory NOT installed");
+}
 }  // namespace
 
 bool InstallGpuFix()
 {
+    if (g_cfg.keepFrameMemory) KeepFrameMemory();  // independent of the rest
     // All or nothing: see GpuBatching. The first pattern holds the offsets of device, adapter and frame fence, the second the one of Windows' adapter.
     uint8_t* fn = FindCode("video memory clean-up", 0x4457B90, "48 8B C4 48 89 50 10 53 48 83 EC 50 48 89 68 18 48 8D 59 28 48 89 70 F0 48 8B F1 48 89 78 E8 48 8B CB 4C 89 60 E0 45 0F B6 E0 "
         "4C 89 68 D8 4C 89 70 D0 4C 89 78 C8 FF 15 ?? ?? ?? ?? 48 8B 86 A8 00 00 00 33 ED 45 33 ED 4C 8B 48 10 4D 8B B1 40 05 00 00");

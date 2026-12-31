@@ -16,6 +16,9 @@
 #include <stdio.h>
 
 namespace lpf {
+#ifdef LPF_RIG
+void ProbeSave(int32_t bytes);  // tests/rig/saveprobe.cpp
+#endif
 Config g_cfg;
 SaveStats g_stats;
 DWORD g_gameThread;
@@ -35,6 +38,7 @@ using FreeFn = void (*)(void*);
 NameFn g_nameOrig;
 SaveFn g_saveOrig;
 CollectFn g_collectOrig;
+void (*g_beforeSave)() = nullptr;
 wchar_t g_verifyPath[MAX_PATH];
 volatile LONG g_verifiedOk = 0;
 constexpr LONG kVerifyCount = 3;
@@ -112,6 +116,7 @@ void SaveVerifyCount()
 // It runs the actors' own "prepare for save" events, so it stays on the game thread and is not repeated for a check.
 bool HookCollect(void* subsystem, uint8_t onlyCreate)
 {
+    if (g_beforeSave && !onlyCreate) g_beforeSave();
     const LONG tid = static_cast<LONG>(GetCurrentThreadId());
     if (onlyCreate || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) { StopGather(); return g_collectOrig(subsystem, onlyCreate); }
     const int64_t t0 = Now();
@@ -130,6 +135,7 @@ bool HookCollect(void* subsystem, uint8_t onlyCreate)
 
 bool HookSave(void* saveGame, Array* out)
 {
+    if (g_beforeSave) g_beforeSave();  // for a save without a collecting step before it
     const LONG tid = static_cast<LONG>(GetCurrentThreadId());
     if (!saveGame || !out || g_broken || InterlockedCompareExchange(&g_active, tid, 0) != 0) { StopGather(); return g_saveOrig(saveGame, out); }
     const int64_t t0 = Now();
@@ -139,7 +145,7 @@ bool HookSave(void* saveGame, Array* out)
     if (g_cfg.saveReserve && last && last->bytes > 65536 && last->bytes < 1 << 30 && !out->data && !out->num && !out->max)
         Reserve(out, last->bytes + last->bytes / 32);
     bool ok = g_saveOrig(saveGame, out);
-    if (g_broken) { InterlockedExchange(&g_active, 0); out->num = 0; ok = g_saveOrig(saveGame, out); DropKeptRecords(); }  // a check failed: all of it the game's own way
+    if (g_broken) { DropKeptRecords(); InterlockedExchange(&g_active, 0); out->num = 0; ok = g_saveOrig(saveGame, out); }  // a check failed: all of it the game's own way
     const int64_t t1 = Now();
     const ParallelStats& p = LastParallel();
     const int64_t hits = g_memo.hits + p.hits, misses = g_memo.misses + p.misses;
@@ -165,7 +171,9 @@ bool HookSave(void* saveGame, Array* out)
             InterlockedIncrement64(&g_stats.mismatched);
             InterlockedExchange(&g_broken, 1);
             if (ok2) { const Array t = *out; *out = stock; stock = t; }  // the game gets its own bytes
-            DropKeptRecords();
+            // Only while holding g_active: SaveWarmup may be at work on the game thread, or another save. Then they stay; g_broken
+            // is set, so nobody uses them again.
+            if (InterlockedCompareExchange(&g_active, tid, 0) == 0) { DropKeptRecords(); InterlockedExchange(&g_active, 0); }
             snprintf(verify, sizeof verify, "; DIFFERS from the game's own way: its bytes were kept, save fixes are now OFF");
         }
         if (stock.data) reinterpret_cast<FreeFn>(g_sites.free)(stock.data);
@@ -187,10 +195,20 @@ bool HookSave(void* saveGame, Array* out)
             GetCurrentThreadId() == g_gameThread ? "" : " on a background thread", verify, g_collectMs, static_cast<long long>(g_collectHits), gather);
     }
     g_collectMs = 0; g_collectHits = 0;
+#ifdef LPF_RIG
+    ProbeSave(out->num);
+#endif
     return ok;
 }
 
 }  // namespace
+
+bool CallBeforeSaves(void (*fn)())
+{
+    if (!g_saveOrig || !g_collectOrig) return false;
+    g_beforeSave = fn;
+    return true;
+}
 
 void NoteMismatch(const char* what)
 {

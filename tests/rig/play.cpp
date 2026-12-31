@@ -383,6 +383,12 @@ bool PlayDo(const char* cmd, const char* arg, double secs, double, int& step, bo
         Log("[play] selected %s: %s (%s), %.0f away (%d such and alive)", cmd, t, k, g_sel ? h[nth].d : 0, n);
         return true;
     }
+    if (is("viewtarget")) {  // viewtarget sel|pc|pawn: the camera on the selected actor (as on a mount), on the controller (no pawn, as in a film), back on the player
+        Object* to = !strcmp(arg, "sel") ? SelActor() : !strcmp(arg, "pc") ? g_pc : g_pawn;
+        Call c(g_pc, "SetViewTargetWithBlend");
+        const bool ran = to && c && c.Set("NewViewTarget", to).Set("BlendTime", 0.0f).Run();
+        Log("[play] viewtarget %s: %s", arg, ran ? "ok" : "FAILED"); return true;
+    }
     if (is("untilpeace")) {  // untilpeace SECONDS: waits until the game says that the fight is over (the autosave after a fight follows it)
         static Object* sub; static int w = -1; if (w != g_worldNo) { w = g_worldNo; sub = Instance("HFAutoSaveSubsystem"); }
         bool in = false; if (sub) { Call c(sub, "IsInCombat"); in = c && c.Run() && c.Get<bool>("ReturnValue"); }

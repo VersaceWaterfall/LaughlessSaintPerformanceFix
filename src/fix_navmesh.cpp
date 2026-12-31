@@ -478,6 +478,14 @@ void DetachChunkHook(void* nav, void* chunk)
     g_detachChunk(nav, chunk);
 }
 
+// ---- the same for a piece that leaves: see fix_areas.cpp, which calls this before it ends the first actor of the cell ----
+// The game takes a piece out in the EndPlay of its actor (321B0C0 > navigation system 53D05B0 > navmesh 53FB490 > DetachTiles),
+// up to 8 ms. DetachTiles skips tiles that are not attached, so what is taken out here before is simply not there any more then.
+uint8_t *g_actorEnd, *g_systemRemove, *g_meshRemove, *g_detachCode;
+uint8_t* (*g_worldOf)(void* actor);
+uint8_t* (*g_chunkOf)(void* nav, void* chunksOfActor);
+template <class T> T Virtual(void* object, int slot) { return At<T>(At<void*>(object, 0), slot); }
+
 void EachFrame()
 {
     g_lastFrame = Now();
@@ -643,6 +651,34 @@ enum Site { kAdd, kLayout, kAddLoops, kSame, kSides, kAddDone, kConnect, kConst,
             kTiles, kWeakGet, kWeakMake, kCount };
 }  // namespace
 
+bool DetachNavmeshPart(void* actor)
+{
+    if (!g_actorEnd || !g_cfg.navmeshSpread || Virtual<uint8_t*>(actor, 0x380) != g_actorEnd) return false;
+    uint8_t* world = g_worldOf(actor);
+    void* system = world ? At<void*>(world, 0x1A0) : nullptr;
+    if (!system || Virtual<uint8_t*>(system, 0x310) != g_systemRemove) return false;
+    void** navs = At<void**>(system, 0xE0);
+    for (int i = 0, all = At<int>(system, 0xE8); i < all; ++i) {
+        void* nav = navs[i];
+        if (!nav || Virtual<uint8_t*>(nav, 0x788) != g_meshRemove || Virtual<uint8_t*>(nav, 0x8E0) != g_detachCode
+            || !Virtual<bool (*)(void*)>(nav, 0x768)(nav) || !At<void*>(nav, 0x750)) continue;
+        uint8_t* chunk = g_chunkOf(nav, static_cast<uint8_t*>(actor) + 0x2A8);
+        if (!chunk) continue;
+        uint8_t* const tiles = At<uint8_t*>(chunk, 0x30); const int num = At<int>(chunk, 0x38);
+        auto attached = [&](int from) { while (from < num && !tiles[from * 0x48 + 0x40]) ++from; return from; };
+        const int first = attached(0);
+        if (first == num) continue;
+        const int n = num - first < 64 ? num - first : 64;
+        At<uint8_t*>(chunk, 0x30) = tiles + first * 0x48; At<int>(chunk, 0x38) = n;
+        DetachChunkHook(nav, chunk);
+        At<uint8_t*>(chunk, 0x30) = tiles; At<int>(chunk, 0x38) = num;
+        // More to do only if this call has done something: without a Detour mesh the game's code leaves every tile as it is.
+        const int next = attached(0);
+        if (next > first && next < num) return true;
+    }
+    return false;
+}
+
 bool InstallNavmeshFix()
 {
     uint8_t* at[kCount];
@@ -673,6 +709,20 @@ bool InstallNavmeshFix()
     g_detachChunk = reinterpret_cast<ChunkFn>(Detour(at[kDetachChunk], 6, reinterpret_cast<void*>(DetachChunkHook)));
     LpfNavAddOn = Detour(at[kAddLoops], 7, reinterpret_cast<void*>(LpfNavAdd));
     LpfNavRemoveOn = Detour(at[kRemoveLoops], 8, reinterpret_cast<void*>(LpfNavRemove));
+    // The way from an actor that leaves to its piece; without it a piece leaves in one frame, as in the game.
+    uint8_t* actorEnd = FindCode("navmesh: piece leaves, actor", 0x321B11F, "48 8B CB E8 ?? ?? ?? ?? 48 85 C0 74 18 48 8B 88 A0 01 00 00 48 85 C9 74 0C 48 8B 01 48 8B D3 FF 90 10 03 00 00 8B D7");
+    uint8_t* system = FindCode("navmesh: piece leaves, system", 0x53D05B0, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 99 E0 00 00 00 48 8B F2 48 63 81 E8 00 00 00 48 8D 3C C3 48 3B DF 74 24 "
+        "0F 1F 80 00 00 00 00 48 8B 0B 48 85 C9 74 0C 48 8B 01 48 8B D6 FF 90 88 07 00 00");
+    uint8_t* mesh = FindCode("navmesh: piece leaves, navmesh", 0x53FB490, "48 89 5C 24 08 57 48 83 EC 20 48 8B 01 48 8B FA 48 8B D9 FF 90 68 07 00 00 84 C0 74 31 48 83 BB 50 07 00 00 00 74 27 48 8D 97 A8 02 00 00 "
+        "48 8B CB E8 ?? ?? ?? ?? 48 85 C0 74 13 48 8B 0B 48 8B D0 4C 8B 81 E0 08 00 00 48 8B CB 41 FF D0");
+    uint8_t* loop = FindCode("navmesh: piece leaves, tiles", 0x54109B2, "48 63 47 38 48 8B 5F 30 48 8D 0C C0 48 8D 3C CB 48 89 7C 24 68 48 3B DF 0F 84 ?? ?? ?? ?? 80 7B 40 00 0F 84");
+    uint8_t* done = FindCode("navmesh: piece leaves, tile done", 0x5410CAB, "C6 43 40 00 48 C7 43 08 00 00 00 00 44 89 63 10 48 83 C3 48 48 3B DF");
+    if (g_detachChunk && actorEnd && system && mesh && loop && done) {
+        g_worldOf = reinterpret_cast<uint8_t* (*)(void*)>(Rip(actorEnd + 3, 1, 5));
+        g_chunkOf = reinterpret_cast<uint8_t* (*)(void*, void*)>(Rip(mesh + 49, 1, 5));
+        g_systemRemove = system; g_meshRemove = mesh; g_detachCode = at[kDetachChunk];
+        g_actorEnd = actorEnd - 0x5F;
+    } else Log("[navmesh] a piece that leaves is not spread");
     Log("[navmesh] installed: NavmeshLinks %ld, NavmeshSpread %ld", g_cfg.navmeshLinks, g_cfg.navmeshSpread);
     return g_attachChunk && g_detachChunk && LpfNavAddOn && LpfNavRemoveOn;
 }

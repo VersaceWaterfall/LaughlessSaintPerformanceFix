@@ -13,7 +13,7 @@
 //    spreads its registration over frames, so nothing can walk on a cell before its collision is complete, same as without the fix.
 //    A cell with copies close to the player, and every load without a time limit (loading screens), is done at once as before.
 // 2. Taking apart (same setting): the same for a level that is being removed: it is hidden and its actors have ended play. The
-//    bodies are ended (FBodyInstance::TermBody) a part per frame before the engine unregisters the components.
+//    bodies are ended and deleted a part per frame before the engine unregisters the components.
 #include "patch.h"
 #include <string.h>
 
@@ -35,11 +35,10 @@ using InitFn = void (*)(Bodies*, Transforms*, void* setup, uint8_t* component, v
 using UpdateFn = void (*)(uint8_t* level, int granularity, bool rerun, Context*);
 using UnregisterFn = bool (*)(uint8_t* level, int granularity, Context*);
 using ClearFn = void (*)(Instances*);
-using TermFn = void (*)(uint8_t* body, bool never);
 using GrowFn = int (*)(uint32_t size, uint32_t align, int count, void* data, int32_t* num, int32_t* max);
 using ControllerFn = uint8_t* (*)(void* context, int index);
 using PawnFn = uint8_t* (*)(uint8_t* controller);
-InitFn g_init; UpdateFn g_update; ClearFn g_clear; TermFn g_term; GrowFn g_grow; ControllerFn g_controller; PawnFn g_pawn;
+InitFn g_init; UpdateFn g_update; ClearFn g_clear; GrowFn g_grow; ControllerFn g_controller; PawnFn g_pawn;
 extern "C" UnregisterFn LpfUnregister;
 UnregisterFn LpfUnregister;
 
@@ -247,8 +246,17 @@ bool EndBodies(uint8_t* level)
     for (int i = 0; i < g_bigs && g_ending > 0; ++i) {
         Big& b = g_big[i];
         if (b.level != level) continue;
-        for (; b.left > 0 && g_ending > 0; --b.left)
-            if (uint8_t* body = b.of->bodies.data[b.left - 1]) if (At<void*>(body, 0x158)) { g_term(body, false); --g_ending; --left; }
+        for (; b.left > 0 && g_ending > 0; --b.left) {
+            uint8_t*& place = b.of->bodies.data[b.left - 1];
+            uint8_t* body = place;
+            if (!body) continue;
+            // The engine's own clearing, for a list of this one body: ends it and deletes it. Null is what a copy without a body has.
+            // Deleting them all when the component goes took 6 ms for a field of 15,000. (Room 0: the list itself is not freed.)
+            place = nullptr;
+            Instances one = {b.of->component, {&body, 1, 0}};
+            g_clear(&one);
+            --g_ending; --left;
+        }
     }
     return left > kMin;
 }
@@ -324,7 +332,7 @@ bool InstallCollisionFix()
     const bool spread = init && initFn && made && comp && clear && term && add && ctx && rem && grow && pawn && loc && Rip(init + 28, 1, 5) == initFn - 0x13A && Rip(comp + 21, 1, 5) == clear;
 
     if (spread) {
-        g_term = To<TermFn>(Rip(term + 10, 1, 5)); g_grow = To<GrowFn>(grow);
+        g_grow = To<GrowFn>(grow);
         g_controller = To<ControllerFn>(Rip(pawn + 5, 1, 5)); g_pawn = To<PawnFn>(Rip(pawn + 18, 1, 5));
         g_init = To<InitFn>(Rip(init + 28, 1, 5)); g_update = To<UpdateFn>(Rip(add + 13, 1, 5)); LpfUnregister = To<UnregisterFn>(Rip(rem + 18, 1, 5));
         g_clear = reinterpret_cast<ClearFn>(Detour(clear, 6, reinterpret_cast<void*>(&HookClear)));  // first: it forgets what the others remember

@@ -17,7 +17,7 @@ bool WritePointer(void** at, void* value);              // vtable slot
 // `fn` jumps to `hook`; returns what to call to run the original. `len` >= 5 bytes of whole, position-independent instructions at
 // the start of fn (no RIP-relative operand, no jump or call; the caller checks that with its FindCode pattern).
 void* Detour(uint8_t* fn, int len, void* hook);
-bool RedirectCall(uint8_t* call, void* hook);           // an E8 call goes to `hook` instead
+bool RedirectCall(uint8_t* call, void* hook);           // an E8 call or E9 jump goes to `hook` instead
 // A 6-byte `call [reg+disp32]` goes to `hook` instead, after the `n` bytes of instructions in `pre` (they set further arguments).
 bool RedirectIndirect(uint8_t* call, const uint8_t* pre, int n, void* hook);
 

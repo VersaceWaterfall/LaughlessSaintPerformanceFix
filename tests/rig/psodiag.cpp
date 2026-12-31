@@ -1,5 +1,6 @@
 // Test only: times every pipeline creation (the engine functions that call ID3D12Device2::CreatePipelineState), the waits of the draw
-// path for a pipeline that is still being made, and once a second the process's memory. Output: pso.csv, psowait.csv, mem.csv.
+// path for a pipeline that is still being made, and once a second the process's memory. Output: pso.csv, psowait.csv, mem.csv, and
+// skipped.csv: mesh draws per frame that the engine left out because their pipeline was not ready (r.SkipDrawOnPSOPrecaching).
 // While a creation takes longer than 6 ms, Stalled() is true and `profile stall` samples every thread of the process.
 #include "rig.h"
 #include "../../src/patch.h"
@@ -16,12 +17,47 @@ Create* g_w;
 volatile LONG64 g_open[64];   // start times of the creations in progress
 using Fn = void* (*)(void*, void*, void*, void*);
 Fn g_gfx, g_cs; void* (*g_get)(void*);
+// "slow MS": every first creation of a pipeline behaves as if it met a write-back of Windows' shader cache (all wait until the same
+// moment), so that one flight shows every pipeline a frame would have to wait for.
+volatile LONG g_slow = 0; volatile LONG64 g_until = 0, g_once[1 << 15];
+bool First(uint64_t key)
+{
+    for (uint32_t i = static_cast<uint32_t>(key ^ key >> 32), n = 0; n < 1 << 15; ++n, ++i) {
+        const LONG64 was = InterlockedCompareExchange64(&g_once[i & 32767], static_cast<LONG64>(key), 0);
+        if (!was) return true;
+        if (was == static_cast<LONG64>(key)) return false;
+    }
+    return false;
+}
+void SlowDown(uint64_t key)
+{
+    const bool first = First(key); const LONG ms = g_slow;
+    if (!ms || !first) return;
+    const int64_t per = 10000;  // QPC runs at 10 MHz here
+    int64_t now = lpf::Now(), until = g_until;
+    if (now >= until) {  // no write-back running: this one starts one, unless the last ended less than 100 ms ago
+        if (now - until < 100 * per) return;
+        const int64_t mine = now + ms * per;
+        until = InterlockedCompareExchange64(&g_until, mine, until) == until ? mine : g_until;
+    }
+    while ((now = lpf::Now()) < until) Sleep(static_cast<DWORD>((until - now) / per) + 1);
+}
+// FMeshDrawCommand::SubmitDrawBegin: false only when it leaves the draw out.
+using Begin = bool (*)(void*, void*, void*, void*, void*, void*, bool); Begin g_begin;
+volatile LONG g_skipped[1 << 17];
+bool SubmitBegin(void* a, void* b, void* c, void* d, void* e, void* f, bool g)
+{
+    if (g_begin(a, b, c, d, e, f, g)) return true;
+    InterlockedIncrement(&g_skipped[g_frame & (kMax - 1)]);
+    return false;
+}
 
 void* Timed(Fn f, char kind, uint64_t key, void* a, void* b, void* c, void* d)
 {
     const int64_t t = lpf::Now(); int slot = -1;
     for (int i = 0; i < 63 && slot < 0; ++i) if (!g_open[i] && !InterlockedCompareExchange64(&g_open[i], t, 0)) slot = i;
     const uint32_t frame = static_cast<uint32_t>(g_frame);
+    SlowDown(key);
     void* r = f(a, b, c, d);
     const int64_t e = lpf::Now();
     if (slot >= 0) InterlockedExchange64(&g_open[slot], 0);
@@ -93,7 +129,7 @@ void* Get(void* p)  // FD3D12PipelineState::GetPipelineState: +28 the async task
 }
 // Windows' shader cache (D3DSCache.dll, SQLite): its file calls, timed through its import table. Cache files only.
 Create* g_io; volatile LONG g_ios = 0;
-void Io(int64_t t, char kind, uint64_t size) { const int64_t e = lpf::Now(); if (kind == 'F' || lpf::TicksToMs(e - t) > 0.5) { const LONG k = InterlockedIncrement(&g_ios) - 1; if (k < kMax) g_io[k] = {t, e, size, GetCurrentThreadId(), static_cast<uint32_t>(g_frame), kind}; } }
+void Io(int64_t t, char kind, uint64_t size) { const int64_t e = lpf::Now(); if (kind != 'r' || lpf::TicksToMs(e - t) > 0.5) { const LONG k = InterlockedIncrement(&g_ios) - 1; if (k < kMax) g_io[k] = {t, e, size, GetCurrentThreadId(), static_cast<uint32_t>(g_frame), kind}; } }
 BOOL WINAPI Flush(HANDLE h) { const int64_t t = lpf::Now(); const BOOL r = FlushFileBuffers(h); const DWORD e = GetLastError(); Io(t, 'F', 0); SetLastError(e); return r; }
 BOOL WINAPI WriteF(HANDLE h, LPCVOID b, DWORD n, LPDWORD w, LPOVERLAPPED o) { const int64_t t = lpf::Now(); const BOOL r = WriteFile(h, b, n, w, o); const DWORD e = GetLastError(); Io(t, 'w', n); SetLastError(e); return r; }
 BOOL WINAPI ReadF(HANDLE h, LPVOID b, DWORD n, LPDWORD w, LPOVERLAPPED o) { const int64_t t = lpf::Now(); const BOOL r = ReadFile(h, b, n, w, o); const DWORD e = GetLastError(); Io(t, 'r', n); SetLastError(e); return r; }
@@ -132,8 +168,9 @@ DWORD WINAPI Writer(void*)
     GetEnvironmentVariableA("LPF_OUT", dir, sizeof dir);
     auto open = [&](const char* n, const char* head) { snprintf(p, sizeof p, "%s\\%s", dir, n); FILE* f = fopen(p, "wb"); if (f) fputs(head, f); return f; };
     FILE *fc = open("pso.csv", "start,end,ms,kind,key,frame,thread,name\n"), *fw = open("psowait.csv", "start,end,ms,kind,key,frame,thread,name\n"), *fi = open("cacheio.csv", "start,end,ms,kind,key,frame,thread,name\n"), *fp = open("probe.csv", "start,end,ms,kind,key,frame,thread,name\n"), *fm = open("mem.csv", "qpc,frame,commitMB,workingMB,vramMB,sharedMB,created\n");
-    if (!fc || !fw || !fm || !fi || !fp) return 0;
-    LONG dc = 0, dw = 0, di = 0, dp = 0; bool cache = false; IDXGIAdapter3* gpu = nullptr;
+    FILE* fs = open("skipped.csv", "frame,draws\n");
+    if (!fc || !fw || !fm || !fi || !fp || !fs) return 0;
+    LONG ds = 0, dc = 0, dw = 0, di = 0, dp = 0; bool cache = false; IDXGIAdapter3* gpu = nullptr;
     for (int tick = 0;; ++tick) {
         Sleep(tick < 20 ? 50 : 500);
         if (tick == 40) {  // the game has its device by now
@@ -143,6 +180,8 @@ DWORD WINAPI Writer(void*)
             if (make && SUCCEEDED(make(f1, reinterpret_cast<void**>(&f))) && SUCCEEDED(f->EnumAdapters1(0, &a))) a->QueryInterface(a3, reinterpret_cast<void**>(&gpu));
         }
         Drain(fc, g_c, g_n, dc); Drain(fw, g_w, g_waits, dw); Drain(fi, g_io, g_ios, di); Drain(fp, g_p, g_probes, dp);
+        for (; ds < g_frame - 4 && ds < kMax; ++ds) if (g_skipped[ds]) fprintf(fs, "%ld,%ld\n", static_cast<long>(ds), static_cast<long>(g_skipped[ds]));
+        fflush(fs);
         if (HMODULE m = cache ? nullptr : GetModuleHandleW(L"D3DSCache.dll")) {
             auto* b = reinterpret_cast<uint8_t*>(m); cache = true;
             const int f = Import(b, "FlushFileBuffers", reinterpret_cast<void*>(&Flush)), w = Import(b, "WriteFile", reinterpret_cast<void*>(&WriteF)), r = Import(b, "ReadFile", reinterpret_cast<void*>(&ReadF));
@@ -164,14 +203,16 @@ DWORD WINAPI Late(void*)  // runs when DllMain has returned; the engine makes no
     uint8_t* g = FindCode("create graphics", 0x44A9EF0, "48 89 5C 24 20 55 56 57 41 56 41 57 48 8D AC 24 A0 FD FF FF 48 81 EC 60 03 00 00");
     uint8_t* c = FindCode("create compute", 0x44A9D50, "48 89 5C 24 20 55 56 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC D0 00 00 00");
     uint8_t* w = FindCode("GetPipelineState", 0x4466110, "48 89 5C 24 18 56 48 83 EC 20 48 8D 71 30 48 8B D9 48 8B CE");
+    uint8_t* s = FindCode("SubmitDrawBegin", 0x38B1980, "40 55 53 56 57 41 55 41 56 41 57 48 8D AC 24 60 FF FF FF 48 81 EC A0 01 00 00");
     g_c = static_cast<Create*>(VirtualAlloc(nullptr, sizeof(Create) * kMax * 4, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-    if (!g || !c || !w || !g_c) return 0;
+    if (!g || !c || !w || !s || !g_c) return 0;
     g_w = g_c + kMax; g_io = g_w + kMax; g_p = g_io + kMax;
     // Detour's stub is reachable only after the pointers are set: write them from its return value before the jump can be taken
     // (no pipeline exists yet at this point, checked by the first row of pso.csv coming later than this log line).
     g_gfx = reinterpret_cast<Fn>(Detour(g, 5, reinterpret_cast<void*>(&Gfx)));
     g_cs = reinterpret_cast<Fn>(Detour(c, 5, reinterpret_cast<void*>(&Cs)));
     g_get = reinterpret_cast<void* (*)(void*)>(Detour(w, 5, reinterpret_cast<void*>(&Get)));
+    g_begin = reinterpret_cast<Begin>(Detour(s, 5, reinterpret_cast<void*>(&SubmitBegin)));
     Log("[psodiag] installed");
     CloseHandle(CreateThread(nullptr, 0, Writer, nullptr, 0, nullptr));
     return 0;
@@ -183,6 +224,7 @@ void ProbeCreations(bool on)
     if (InterlockedExchange(&g_probe, on) == static_cast<LONG>(on) || !on) return;
     CloseHandle(CreateThread(nullptr, 0, Probe, nullptr, 0, nullptr));
 }
+void SlowFirstUse(int ms) { g_slow = ms; lpf::Log("[psodiag] slow %d ms", ms); }
 void KeepPipelinesNow() { lpf::g_cfg.keepPipelines = 1; lpf::InstallPsoFix(); }
 bool Stalled()
 {

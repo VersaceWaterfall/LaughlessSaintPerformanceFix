@@ -50,6 +50,9 @@ FORWARD(VerQueryValueA)
 FORWARD(VerQueryValueW)
 
 using namespace lpf;
+#ifdef LPF_RIG
+namespace lpf { void InstallSaveProbe(); }
+#endif
 
 namespace {
 wchar_t g_dir[MAX_PATH], g_ini[MAX_PATH + 32];
@@ -59,16 +62,27 @@ const Setting g_settings[] = {
     {L"Fixes", L"SaveNameCache", &g_cfg.saveNameCache},   {L"Fixes", L"SaveReserve", &g_cfg.saveReserve},
     {L"Fixes", L"SaveParallel", &g_cfg.saveParallel},     {L"Fixes", L"NavmeshLinks", &g_cfg.navmeshLinks},
     {L"Fixes", L"SaveReuse", &g_cfg.saveReuse},             {L"Fixes", L"SaveGatherParallel", &g_cfg.saveGather},
+    {L"Fixes", L"SaveQuietFinish", &g_cfg.saveQuietFinish}, {L"Fixes", L"SaveWarmup", &g_cfg.saveWarmup},
 #ifdef LPF_RIG
     // Test rig only: the name the test scripts use, and things that were tried and are not in a release.
     {L"Experimental", L"SaveGatherParallel", &g_cfg.saveGather},
     {L"Experimental", L"SaveKeepBuffers", &g_cfg.saveKeepBuffers},
+    {L"Experimental", L"MenuDelay", &g_cfg.testMenuDelay}, {L"Experimental", L"NetAge", &g_cfg.testNetAge},
 #endif
     {L"Fixes", L"NavmeshSpread", &g_cfg.navmeshSpread},   {L"Fixes", L"SpreadFish", &g_cfg.spreadFish},
+    {L"Fixes", L"SpreadAreaUnload", &g_cfg.spreadAreaUnload},
     {L"Fixes", L"CollisionInSteps", &g_cfg.collisionInSteps}, {L"Fixes", L"KeepPipelines", &g_cfg.keepPipelines},
     {L"Fixes", L"SunShadowCache", &g_cfg.sunShadowCache}, {L"Fixes", L"GpuBatching", &g_cfg.gpuBatching},
+    {L"Fixes", L"KeepFrameMemory", &g_cfg.keepFrameMemory}, {L"Fixes", L"SceneUploadThreads", &g_cfg.sceneUpload},
     {L"Fixes", L"KeepMemoryPools", &g_cfg.keepMemoryPools}, {L"Fixes", L"SpreadNPCs", &g_cfg.spreadNpcs},
-    {L"Optional", L"HoldAutosaves", &g_cfg.holdAutosaves}, {L"Optional", L"SmallLookChanges", &g_cfg.smallLookChanges},
+    {L"Autosaves", L"AutosaveMode", &g_cfg.autosaveMode}, {L"Autosaves", L"AutosaveOnTimer", &g_cfg.autosaveTimer},
+    {L"Autosaves", L"AutosaveAfterFight", &g_cfg.autosaveFight}, {L"Autosaves", L"AutosaveAfterDialogue", &g_cfg.autosaveDialogue},
+    {L"Autosaves", L"AutosaveMaxWaitSec", &g_cfg.autosaveMaxWait}, {L"Autosaves", L"AutosaveSafetyNet", &g_cfg.autosaveNet},
+    {L"Fixes", L"CalmSkyLight", &g_cfg.calmSkyLight},
+    {L"Fixes", L"CollisionTreeInSteps", &g_cfg.collisionTreeInSteps}, {L"Fixes", L"LoadingInSteps", &g_cfg.loadingInSteps},
+    {L"Fixes", L"LumenUpload", &g_cfg.lumenUpload},       {L"Fixes", L"LumenListRoom", &g_cfg.lumenListRoom},
+    {L"Autosaves", L"AutosaveInMenus", &g_cfg.autosaveInMenus}, {L"Optional", L"SmallLookChanges", &g_cfg.smallLookChanges},
+    {L"Optional", L"ShaderCachePlain", &g_cfg.shaderCachePlain}, {L"Optional", L"SkipDrawWhileCompiling", &g_cfg.skipDraw},
     {L"Safety", L"StreamingCrashGuard", &g_cfg.streamingCrashGuard},
     {L"Safety", L"VerifySaves", &g_cfg.verifySaves},      {L"Log", L"HitchLogMs", &g_cfg.hitchLogMs},
     {L"Log", L"ProfileHitches", &g_cfg.profileHitches},
@@ -129,17 +143,30 @@ void Start(HMODULE self)
         // See save_gather.cpp. The game's code for collecting is only touched if the setting is on when the game starts.
         if (g_cfg.saveGather)
             Log(InstallGather() ? "[save] installed: SaveGatherParallel %ld" : "[save] SaveGatherParallel NOT installed (%ld), the game collects as it does", g_cfg.saveGather);
+        Log(InstallSaveWarmup() ? "[save] installed: SaveWarmup %ld" : "[save] SaveWarmup NOT installed (%ld)", g_cfg.saveWarmup);
     }
+    InstallShaderCacheFix();  // Windows' code, not the game's
     if (found) {
         // Independent of each other: one that does not recognise the game's code leaves it alone and says so.
         InstallPsoFix();
+        Log(InstallQuietFree() ? "[free] installed: SaveQuietFinish %ld" : "[free] SaveQuietFinish NOT installed (%ld)", g_cfg.saveQuietFinish);
+        if (!InstallSkipDrawFix()) Log("[skip draw] NOT installed");
         if (!InstallNavmeshFix()) Log("[navmesh] NOT installed");
         if (!InstallCollisionFix()) Log("[collision] NOT installed");
         Log(InstallFishFix() ? "[fish] installed: SpreadFish %ld" : "[fish] NOT installed", g_cfg.spreadFish);
+        Log(InstallAreaFix() ? "[areas] installed: SpreadAreaUnload %ld" : "[areas] NOT installed (%ld), areas leave as in the game", g_cfg.spreadAreaUnload);
+        if (!InstallSearchTreeFix()) Log("[tree] NOT installed");
+        if (!InstallLoadingFix()) Log("[loading] NOT installed");
         if (!InstallNpcFix()) Log("[npc] NOT installed");
         if (!InstallGpuFix()) Log("[gpu] NOT installed");
+        if (!InstallSkyLightFix()) Log("[sky] NOT installed");
+        InstallLumenFix();
+        if (!InstallSceneUploadFix()) Log("[scene] NOT installed");
         if (!InstallStreamingCrashGuard()) Log("[streaming] NOT installed");
-        if (!InstallHoldAutosaves()) Log("[autosave] HoldAutosaves is not available");
+        Log(InstallAutosaveFix() ? "[autosave] installed: AutosaveMode %ld" : "[autosave] NOT installed, the game saves when it wants (AutosaveMode %ld)", g_cfg.autosaveMode);
+#ifdef LPF_RIG
+        InstallSaveProbe();
+#endif
     }
     if (!InstallFrameWatch(game)) Log("[hitch] log not available");
     if (HANDLE t = CreateThread(nullptr, 0, Monitor, nullptr, 0, nullptr)) CloseHandle(t);

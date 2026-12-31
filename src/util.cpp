@@ -8,6 +8,42 @@ namespace {
 HANDLE g_log = INVALID_HANDLE_VALUE;
 SRWLOCK g_lock = SRWLOCK_INIT;
 int64_t g_freq = 1;
+
+#ifdef LPF_RIG
+// Test rig: the game thread's lines are written by a thread of their own. A single WriteFile can take 15 ms while the disk is busy,
+// and the rig would then measure its own log.
+struct Line { int n; char text[1200]; };
+Line g_queue[256];
+volatile LONG g_head = 0, g_tail = 0;  // the game thread fills at head, the writer empties at tail
+HANDLE g_wake = nullptr;
+DWORD WINAPI Writer(void*)
+{
+    for (;;) {
+        WaitForSingleObject(g_wake, INFINITE);
+        for (; g_tail != g_head; InterlockedIncrement(&g_tail)) {
+            const Line& l = g_queue[g_tail & 255];
+            AcquireSRWLockExclusive(&g_lock);
+            DWORD w; WriteFile(g_log, l.text, static_cast<DWORD>(l.n), &w, nullptr);
+            ReleaseSRWLockExclusive(&g_lock);
+        }
+    }
+}
+bool Queue(const char* text, int n)
+{
+    if (GetCurrentThreadId() != g_gameThread) return false;
+    if (!g_wake) {
+        g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (HANDLE t = g_wake ? CreateThread(nullptr, 0, Writer, nullptr, 0, nullptr) : nullptr) CloseHandle(t);
+    }
+    if (!g_wake || g_head - g_tail >= 256) return false;
+    Line& l = g_queue[g_head & 255];
+    for (int i = 0; i < n; ++i) l.text[i] = text[i];
+    l.n = n;
+    InterlockedIncrement(&g_head);
+    SetEvent(g_wake);
+    return true;
+}
+#endif
 }
 
 void LogOpen(const wchar_t* path)
@@ -32,6 +68,9 @@ void Log(const char* fmt, ...)
     if (m < 0) return;
     n = n + m < static_cast<int>(sizeof line) - 2 ? n + m : static_cast<int>(sizeof line) - 3;
     line[n++] = '\r'; line[n++] = '\n';
+#ifdef LPF_RIG
+    if (Queue(line, n)) return;
+#endif
     AcquireSRWLockExclusive(&g_lock);
     DWORD w; WriteFile(g_log, line, static_cast<DWORD>(n), &w, nullptr);
     ReleaseSRWLockExclusive(&g_lock);

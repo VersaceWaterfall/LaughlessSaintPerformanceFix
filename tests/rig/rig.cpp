@@ -5,7 +5,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-namespace lpf { int CollisionWaiting(); int CollisionBiggest(double*, double*); void CollisionStats(); void* CollisionWaitingComponent(); void GatherReport(); }
+namespace lpf { int CollisionWaiting(); int CollisionBiggest(double*, double*); void CollisionStats(); void* CollisionWaitingComponent(); void GatherReport(); int AreaActorsLeft(); void ProbeFrame(void* world, void* pc); void ProbeArm(); void LightStats(const char*); void ProbeMay(void* autosave); bool AskAutosave(void* autosave, uint8_t reason); void EndActorAsLeaving(void* actor); void* FishZoneWaiting(int* left); }
+bool LightsScale(float factor, bool first); bool LightsFace(double& yaw, double& pitch);
 using namespace ue;
 
 namespace rig {
@@ -157,7 +158,7 @@ DWORD WINAPI Writer(void*)
 
 // ---- moving the player ----
 struct Flight { Vec pts[64]; int n = 0, at = 0; double speed = 0; Vec pos = {}; double line = 0; double yaw = 0; bool on = false; } g_fly;
-bool g_ghost = false;
+bool g_ghost = false; double g_pitch = -8;
 
 void MovePawn(const Vec& p, double yaw, const Vec& vel)
 {
@@ -169,7 +170,7 @@ void MovePawn(const Vec& p, double yaw, const Vec& vel)
         oVel = move ? Property(ClassOf(move), "Velocity") : -1;
     }
     loc.Set("NewLocation", p).Set("bSweep", false).Set("bTeleport", false).Run();
-    const Vec r = {-8, yaw, 0};  // pitch, yaw, roll
+    const Vec r = {g_pitch, yaw, 0};  // pitch, yaw, roll
     rot.Set("NewRotation", r).Run();
     if (oVel >= 0) At<Vec>(move, static_cast<size_t>(oVel)) = vel;
 }
@@ -328,7 +329,57 @@ void ShowWindowSize()
         return TRUE; }, 0);
     if (Call c(g_game.controller, "GetViewportSize"); c.Run()) Log("[rig] the game draws %d x %d", c.Get<int32_t>("SizeX"), c.Get<int32_t>("SizeY"));
 }
-double g_every = 0; int64_t g_asked = 0;
+double g_every = 0; int64_t g_asked = 0; int g_saveHalf = 0, g_fishGone = 0;
+
+// Areas on their way out: the streaming levels (World +90h) in the state "being made invisible" (+120h = 7). The engine takes out one at a time.
+struct Leaving {
+    struct One { Object* level; int64_t since; bool seen; } all[256];
+    int n = 0, most = 0, left = 0; double longest = 0, sum = 0; Object* world = nullptr;
+    void Reset() { most = left = 0; longest = sum = 0; }
+    void Report(const char* what) { Log("[rig] areas leaving, %s: %d left, longest queue %d, longest time %.0f ms, average %.0f ms; %d still on their way", what, left, most, longest, left ? sum / left : 0, n); }
+    void Frame(int64_t now)
+    {
+        if (world != g_game.world) { world = g_game.world; n = 0; }
+        if (!world) return;
+        for (int i = 0; i < n; ++i) all[i].seen = false;
+        Object** levels = At<Object**>(world, 0x90);
+        for (int i = 0, num = At<int32_t>(world, 0x98); i < num; ++i) {
+            Object* l = levels[i];
+            if (!l || At<uint8_t>(l, 0x120) != 7) continue;
+            int k = 0; while (k < n && all[k].level != l) ++k;
+            if (k == n) { if (n == 256) continue; all[n++] = {l, now, true}; }
+            all[k].seen = true;
+        }
+        for (int i = n; i-- > 0;) if (!all[i].seen) {
+            const double ms = lpf::TicksToMs(now - all[i].since);
+            ++left; sum += ms; if (ms > longest) longest = ms;
+            all[i] = all[--n];
+        }
+        if (n > most) most = n;
+    }
+} g_leaving;
+
+// fishgone: a fishing area ends while fish still wait for it. Half a second later it must have none (the game's list of its fish, +380h, number +388h).
+void FishGone(int64_t now)
+{
+    static Object* ended = nullptr; static int index = 0; static int64_t at = 0;
+    if (ended) {
+        if (lpf::TicksToMs(now - at) < 500) return;
+        int left; lpf::FishZoneWaiting(&left);
+        if (Obj(index) == ended) Log("[rig] fishgone: half a second later the area has %d fish: %s", At<int32_t>(ended, 0x388), At<int32_t>(ended, 0x388) ? "FAILED" : "ok");
+        else Log("[rig] fishgone: the area is gone already, says nothing");
+        ended = nullptr;
+    }
+    if (g_fishGone <= 0) return;
+    int left; Object* zone = static_cast<Object*>(lpf::FishZoneWaiting(&left));
+    if (!zone || left < 2) return;
+    --g_fishGone; ended = zone; index = At<int32_t>(zone, 0xC); at = now;
+    const int had = At<int32_t>(zone, 0x388);
+    lpf::EndActorAsLeaving(zone);
+    int after; void* next = lpf::FishZoneWaiting(&after);
+    Log("[rig] fishgone: an area ended with %d fish, %d still to come; now %d, still waiting for it: %s", had, left, At<int32_t>(zone, 0x388), next == zone ? "yes, FAILED" : "no");
+}
+
 bool Do(const Line& l, double secs, double dt)
 {
     char t[300];
@@ -385,6 +436,7 @@ bool Do(const Line& l, double secs, double dt)
         }
         return false;
     }
+    if (is("slow")) { SlowFirstUse(atoi(l.arg)); return true; }  // every first creation of a pipeline takes at least that long (0 = off)
     if (is("keep")) { KeepPipelinesNow(); return true; }  // KeepPipelines off -> on in a running game (the other way is not safe)
     if (is("wait")) return secs >= atof(l.arg);
     if (is("ghost")) { Ghost(); return true; }
@@ -473,10 +525,11 @@ bool Do(const Line& l, double secs, double dt)
     }
     if (is("begin")) {
         if (g_numSections < 1024) { snprintf(g_sections[g_numSections], 64, "%s", l.arg); g_section = g_numSections++; }
-        Log("[rig] begin %s", l.arg);
+        Log("[rig] begin %s", l.arg); lpf::LightStats(nullptr); g_leaving.Reset();
+        if (Object* o = Get<Object*>(g_game.world, "GameState")) Log("[rig] time of day %.1f", static_cast<double>(Get<float>(o, "TimeOfDay", -1)));
         return true;
     }
-    if (is("end")) { g_section = -1; Log("[rig] end"); lpf::CollisionStats(); return true; }
+    if (is("end")) { lpf::LightStats(g_section >= 0 ? g_sections[g_section] : "?"); if (g_section >= 0) g_leaving.Report(g_sections[g_section]); g_section = -1; Log("[rig] end"); lpf::CollisionStats(); return true; }
     if (is("now")) {  // now 0|1: CollisionInSteps at once, in this frame (the ini takes up to a second)
         lpf::g_cfg.collisionInSteps = atoi(l.arg); Log("[rig] now %s with %d bodies waiting", l.arg, lpf::CollisionWaiting()); return true;
     }
@@ -516,13 +569,31 @@ bool Do(const Line& l, double secs, double dt)
         return true;
     }
     if (is("every")) { g_every = atof(l.arg); g_asked = lpf::Now(); return true; }  // autosave every SEC seconds from now on (0 = stop)
+    if (is("savehalf")) { g_saveHalf = atoi(l.arg); return true; }  // the next N times an area is half gone (SpreadAreaUnload): autosave, at most one a second
+    if (is("askautosave")) {  // askautosave REASON: a request like the game's own (0 timer, 1 fight, 2 dialogue); its shortest gap of 30 s stays as it is
+        if (Object* o = Subsystem("HFAutoSaveSubsystem")) lpf::AskAutosave(o, static_cast<uint8_t>(atoi(l.arg)));
+        return true;
+    }
+    if (is("scriptautosave")) {  // the same request (reason 0) the way the game's scripts make it
+        if (Object* o = Subsystem("HFAutoSaveSubsystem")) { At<float>(o, 0x114) = 0; Call k(o, "RequestAutosave"); k.parms[0] = 0; k.Run(); Log("[rig] script autosave asked"); }
+        return true;
+    }
+    if (is("infight")) { lpf::g_cfg.testFight = atoi(l.arg); return true; }  // 1: the fix is told that a fight is on
+    if (is("failsave")) { lpf::g_cfg.testFail = 1; return true; }              // the fix's next request starts no save
+    if (is("autosavegap")) { if (Object* o = Subsystem("HFAutoSaveSubsystem")) At<float>(o, 0x114) = static_cast<float>(atof(l.arg)); return true; }  // the game's shortest gap (30)
+    if (is("mayautosave")) { if (Object* o = Subsystem("HFAutoSaveSubsystem")) lpf::ProbeMay(o); else Log("[rig] no autosave subsystem"); return true; }
+    if (is("autosavetimer")) {  // autosavetimer SEC: the game's timer, from its next start on (it starts anew after every save)
+        if (Object* o = Subsystem("HFAutoSaveSubsystem")) At<float>(o, 0x104) = static_cast<float>(atof(l.arg));
+        return true;
+    }
+    if (is("unfocus")) { lpf::g_cfg.testUnfocused = atoi(l.arg); return true; }  // 1: the fix is told that the game's window is not in front, 2: that it is, 0: the truth
+    if (is("savewithmenu")) { lpf::ProbeArm(); return true; }  // one autosave in the first frame in which a menu is seen open
+    if (is("fishgone")) { g_fishGone = atoi(l.arg); return true; }  // the next N fishing areas end, as if their cell left, while fish still wait for them
     if (is("autosave")) {  // the game's own periodic autosave, now (its minimum distance of 30 s between saves is set to 0)
         Object* o = Subsystem("HFAutoSaveSubsystem");
         if (!o) { Log("[rig] no autosave subsystem"); return true; }
         At<float>(o, 0x114) = 0;
-        Call k(o, "RequestAutosave"); k.parms[0] = 0;
-        const bool ran = k.Run();
-        Log("[rig] autosave asked: %s, returned %d", ran ? "ok" : "failed", ran ? k.Get<bool>("ReturnValue") : 0);
+        Log("[rig] autosave asked: returned %d", lpf::AskAutosave(o, 0));
         return true;
     }
     if (is("call")) {  // call CLASS FUNCTION [float or bool argument written to the first parameter]
@@ -550,6 +621,13 @@ bool Do(const Line& l, double secs, double dt)
     if (is("dilate")) {  // speed of the game's time, 0.0001 = as good as standing still
         Call(Find(nullptr, "Default__GameplayStatics"), "SetGlobalTimeDilation").Set("WorldContextObject", g_game.pawn).Set("TimeDilation", static_cast<float>(atof(l.arg))).Run();
         return true;
+    }
+    if (is("lights")) {  // lights face: look at the sun or the moon; lights FACTOR: build them anew with their bloom values times FACTOR
+        if (!strcmp(l.arg, "face")) { LightsFace(g_fly.yaw, g_pitch); if (g_ghost) MovePawn(g_fly.pos, g_fly.yaw, {}); return true; }
+        if (g_ghost) MovePawn(g_fly.pos, g_fly.yaw, {});
+        if (g_step == 0) { LightsScale(static_cast<float>(atof(l.arg)), true); g_step = 1; return false; }
+        if (g_step == 1 && secs > 0.3) { LightsScale(1, false); g_step = 2; }
+        return secs > 2;
     }
     if (is("yaw")) { g_fly.yaw = atof(l.arg); if (g_ghost) MovePawn(g_fly.pos, g_fly.yaw, {}); return true; }
     if (is("prop")) {  // prop CLASS PROPERTY VALUE: on every object of exactly this class, the class default included (float, int, bool)
@@ -632,6 +710,7 @@ void NewFrame()
         static Object* was = nullptr; if (g_game.world != was) { was = g_game.world; ++g_worlds; g_ghost = false; }
         RecordFrame(now, last);
         InterlockedExchange(&g_frame, g_written);
+        lpf::ProbeFrame(g_game.world, g_game.controller);
         PlayFrame(g_game.world, g_game.controller, g_game.pawn, g_worlds, dt);
         if (g_at < g_count && !_stricmp(g_lines[g_at].cmd, "live") && g_step == 1) {  // commands typed while the game runs
             static Line live; static bool on = false; static int step = 0; static int64_t start = 0;
@@ -652,6 +731,13 @@ void NewFrame()
         for (int guard = 0; g_at < g_count && guard < 32; ++guard) {
             if (!Do(g_lines[g_at], lpf::TicksToMs(now - g_lineStart) / 1000, guard ? 0 : dt)) break;
             ++g_at; g_step = 0; g_lineStart = now;
+        }
+        g_leaving.Frame(now); FishGone(now);
+        if (static int64_t asked = 0; g_saveHalf > 0 && lpf::AreaActorsLeft() > 0 && lpf::TicksToMs(now - asked) > 1000) {
+            asked = now; --g_saveHalf;
+            Log("[rig] an area is half gone, %d actors left: save", lpf::AreaActorsLeft());
+            static const Line save = {"autosave", ""}; Do(save, 0, 0);
+            Log("[rig] after the save: %d actors left", lpf::AreaActorsLeft());
         }
         if (g_every > 0 && lpf::TicksToMs(now - g_asked) > g_every * 1000) { g_asked = now; static const Line save = {"autosave", ""}; Do(save, 0, 0); }
     }

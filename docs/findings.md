@@ -6,7 +6,8 @@ Numbers are from 2880x1620, everything on Epic, RTX 5090 and Ryzen 7 7800X3D, un
 (centimetres) per second; the mount does about 850.
 
 How to read the evidence: an on/off comparison inside one session, in the order A-B-B-A, counts most. Separate runs count less,
-because the state of the PC changes. Every fix except the crash guard (8) and the reuse of save records (10) was built by one worker and then checked by a second one, in the disassembly and in the running game.
+because the state of the PC changes. Every fix except the crash guard (8) and the reuse of save records (10) was built by one worker and then checked by a second one, in the disassembly and in the running game. That is true up to 2.3. For 2.4 (13-20) an independent reader went through the code of the
+fixes for autosave timing, areas, the first save and the frame after one, `LumenUpload`, loading, scene upload and `KeepFrameMemory`; `CalmSkyLight`, `LumenListRoom` and `ShaderCachePlain` were only tested. All of it was built and tested in one night by an AI. No human has read it.
 
 ## Where an ordinary frame goes
 
@@ -81,7 +82,7 @@ and while that cache writes its journal to disk (150-240 ms, every 10-72 s) the 
 
 **Measured.** Repeats per lap 29-81 -> 0 in every run. Memory +0.35-0.4 GB.
 
-**Open.** This does not help a pipeline that is needed for the first time. One of those met a write-back in a test: a 160 ms frame **with the fix on**. No fix for that yet, see the [roadmap](../ROADMAP.md).
+**Open.** This does not help a pipeline that is needed for the first time. One of those met a write-back in a test: a 160 ms frame **with the fix on**. Since 2.4 there is a setting for that, off by default: `ShaderCachePlain`, see [20](#20-two-waits-for-memory-and-disk-fix_shader_cachecpp-keepframememory-in-fix_gpucpp-since-24).
 
 ## 5. Video memory pools (`KeepMemoryPools` in `fix_gpu.cpp`)
 
@@ -299,6 +300,267 @@ Longest frame in ms, first time / repeats:
 **Limits.** A script is not a player: it walks up to a creature and strikes, and the character cannot die. One save game, one place per topic, one session per side, so single numbers can be off by a few ms.
 The save has no fast-travel point, no mount and no separate dungeon level; bosses, quest scenes and co-op are not covered.
 
+## 13. Autosaves wait until you stand still (`fix_autosaves.cpp`, since 2.4)
+
+**Cause.** An autosave is one long frame. Sections 7, 10 and 11 brought it from 144-186 ms down to 24 ms on a road and 38 ms in a town, but an ordinary frame is 5-6 ms, so it still stands out. What is left is mostly
+collecting: the game runs the "prepare for save" events of every object near the player on the game thread, in one frame, and nothing may change meanwhile. No version made that short enough not to show in the middle of a ride. So 2.4 changes when the save is made.
+
+**When the game saves.** Its request function (`61cfb70`) gets a reason:
+
+| reason | held by `AutosaveMode=1`? |
+|---|---|
+| timer, 300 s after the last save | yes |
+| a fight ended | yes |
+| a dialogue ended | yes |
+| level change, manual save, quick save, co-op, a request from one of the game's scripts, the story | never |
+
+On the test ride the game asks because of fights: creatures notice the rider and give up. A second request within 30 s of a save is refused by the game itself. (The rides recorded for 2.3 have five or six saves because the ride script asked for
+two of them and the test driver's command removes the 30 s limit; on that path the game makes about two.)
+
+**Fix.** The save itself is untouched. The fix calls the game's request function with the game's reason, or does not call it yet. A request the game would refuse anyway goes straight to the game and is refused. At most one request waits, and
+it is made at the first hidden moment:
+
+* the player has stood still for a second (place and view; moving slowly counts as moving), or
+* the game's window was left less than two seconds ago.
+
+In both cases the world's clock must run, no menu may be open, the player must have the controls, the camera must be on the player or on another pawn (not on a film camera), no fight may be on, and the game's own check (`61cb530`: dialogue, death, loading, the 30 s, maps
+without autosaves) must allow it. The call is made between two frames, from the main loop only.
+
+After `AutosaveMaxWaitSec` (300 s) a waiting save is made anyway, also while you ride or fight, as soon as the game's check allows it and the world's clock runs. The game's timer saves in fights too. If a request starts no save, it is kept and made
+again 30 s later. The safety net (`AutosaveSafetyNet`) makes a save when the window is left and the last save is more than two minutes old. That can be a save the game would not have made.
+A waiting request ends when another save is made, or with the world it belongs to; the game saves by itself before it leaves a world.
+
+`AutosaveMode=0` is the game's own timing, `2` drops the three held kinds. `AutosaveOnTimer`, `AutosaveAfterFight` and `AutosaveAfterDialogue` switch off one reason each.
+
+**The price.** While a save waits it does not exist. If you die or the game crashes in that time, you go back to the save before it. With the default you lose up to five minutes more than in the unmodified game, or longer if the game refuses a save when
+the limit is reached. The long frame is not gone either: it falls into a moment in which a player hardly sees it, and the frame-time line still shows it.
+
+**What the reviews found.** Three independent readings of the code, one per version. None found a way to a damaged save.
+
+1. The first version could save while a menu was open, which the game's autosaves never do: its timer stands still there. It had no time limit by default, so a death could cost any amount of play. It could save in a fight, and from inside a film's
+   message loop. It forgot the request before it knew whether a save had started. Changed: the 300 s limit, no saves in menus, only the main loop's own call, one waiting request at most, tied to its world.
+2. The second version had no time limit in a fight, although the game itself saves there. It could let a save through one frame after the world had stopped, if no mouse cursor shows it (gamepad). And its camera rule might never have allowed a
+   save on a mount. All three changed.
+3. The third version was found ready as a default. One remark: a scripted scene that leaves the camera on a character and the controls switched on counts as standing. The game's timer can save there too.
+
+**Tested** in the game, one run per version:
+
+* Version 1, 20 rules: held while riding, made at the stop, each mode and switch, the time limit, a refused request made later. 19 passed. The one failure was the safety net: the game's window was not in front during the run, so it could not be left.
+* Version 2, 25 rules: 24 passed, among them the safety net, no save in a fight, on the map or in the pause menu, leaving a level and loading the save. All 13 big saves were identical to the game's own way. The failure was in `AutosaveInMenus`, see "Tried and left out".
+* Version 3, 12 rules: the time limit in a fight, a pause without a cursor, the camera on another character and on none. All passed, after a correction of the test's reader: it had demanded one save where a real fight had added a second,
+  also made by the time limit. 7 saves identical.
+* A rehearsal of the 7-minute ride with the default settings: the game asked once, 133 s into the ride. The save waited 279 s and was made 1.0 s after the rider had stopped. No frame of the ride was a save.
+
+**Open.** Mounts: the test driver cannot ride one, and the game's mount class was not identified. That a waiting save is made when you stop while mounted follows from the code only; if not, the time limit makes it. The log names each combination of
+player and camera it meets once, so a real ride will show it. Also not tested: the character creator, films, a gamepad.
+
+## 14. Lumen's table (`LumenUpload` and `LumenListRoom` in `fix_lumen.cpp`, since 2.4)
+
+This was the largest group of small ticks in the ride: in a profile without saves 113 frames of 9.5 ms or more, up to 12.2 ms.
+
+**Cause.** Lumen (the indirect light) keeps a table for the graphics card that says, for every copy of every mesh, which light card belongs to it. A wood or a meadow is one mesh with up to a million copies, each with a card of its own. When one card
+is made (`36bc160`) or thrown away (`36d4e60`), the game puts the whole mesh on the list of changed meshes, and the task `36ba200` writes the entry of every copy again. The render thread waits for it (`32f2ca0`). In one section of a forest flight that was
+387 million entries and 1.9 s of work; the longest table took about 6 ms.
+
+**First version: the same work, faster.** All entries, but with memory asked for ahead. Off/on/on/off, frames of 10 ms or more: off 43 and 54, on 8 and 37. One "on" section was better, the other hardly. It failed the rule set before the test: the loop
+waits for memory, and that much memory has to be read either way. It is still there as `LumenUpload=2`.
+
+**Second version: only the cards that changed.** The fix notes which card came or went and writes those entries only. A mesh that is on the list for any other reason, or whose table was not yet written in full at its place, is still written
+in full. The gain was clear in both "on" sections (frames of 10 ms or more 50 and 40 -> 3 and 4, 1 % low 99.5 and 101.1 -> 128.8 and 129.7 fps). **But its self-check failed, with 2,560,084 wrong entries.** The check counted
+an entry again at every upload for as long as it stayed wrong, so that number is far too high as a count of wrong entries, but they were real. The cause: a card remembers the place its mesh had in the scene's list when the card was made. When the card goes, the
+game marks whatever mesh is at that place now. If the list was reordered in between, another mesh is marked and the right one keeps an old entry. In the unmodified game this hardly shows, because the next upload writes the whole mesh again.
+
+**The version that ships** notes a card by the address of its mesh, not by its place, and also when the mesh is on the list already. As a net, a mesh written by card also gets 1,024 of its other entries renewed at each upload.
+
+**The check.** In the test build `LumenUpload=3` keeps a copy of what the graphics card's table holds and compares it after every upload with what Lumen's own data say it should hold; the net is cut down to one entry, so the notes have to be right by themselves. Two flights:
+0 wrong entries, with up to 3,690 meshes per 5 s written by card. The game marked another mesh up to 911 times per 5 s, which fits the cause above. The ordinary rides run without this comparison, so they say nothing about wrong entries. So the whole 7-minute ride was made once more with the check on, on the final code: 78,472 uploads, 65,121 times a mesh written by card, 1.4 billion entries not written again, 0 wrong.
+
+**Measured** on the same stretch, one section each way, without the check:
+
+| | off | on |
+|---|---|---|
+| frames of 8.3 ms or more | 56 | 5 |
+| frames of 10 ms or more | 24 | 2 |
+| 1 % low | 109.0 fps | 131.5 fps |
+| longest table | 5.4-6.0 ms | 0.5-1.0 ms |
+| writing tables, per 5 s | 327-397 ms | 37-80 ms |
+
+In the ride: 553 frames of 8.3 ms or more with everything but this fix, 136 with it (one ride each).
+
+**`LumenListRoom`.** Lumen also keeps lists of all copies in the scene. When one is full, the engine gets a bigger one and moves everything (`3797510` > `128e3c0`), while the render thread waits: 18 ms, in a frame of 25 ms. The fix asks for room for a million
+entries once a list holds 16,384, and for eight million if it outgrows that. The long move then normally falls into the first seconds: in the test the list grew once at the start, 7.7 ms, and the frame in the ride was gone. The price is
+32 MB of reserved memory per such list, 256 MB for one that passes a million. Windows counts reserved memory even before it is used, which matters on a PC with a small page file.
+
+**What the review found** in the shipped `LumenUpload`: the cause was confirmed in the disassembly and noting by address found complete. Three points: the count for the renewing net was shared by all meshes, so it could miss some; many
+meshes leaving in one frame would have forced a slow search on the render thread; and notes could be lost if an announced upload never came. Now each mesh has its own count, lost meshes are found in one pass, and after a missing upload everything is
+written in full. The second reading found nothing new, and the second flight with the check was made after these changes.
+
+**Open.** The table was compared, the picture was not.
+
+## 15. Places of plants, written by several threads (`fix_scene_upload.cpp`, since 2.4)
+
+**Cause.** When meshes arrive, the engine writes the place of every copy into its table of the scene (`353fb60` > `353ad10` > `3543270`). It can share that work between threads in portions of 64 copies, but it decides by the number of meshes or of rows of extra data: more than
+2,048 of either (`353c23b`). The number of copies is never looked at. One mesh with tens of thousands of trees is therefore written by one thread, and the render thread waits for it.
+
+**Fix.** `SceneUploadThreads` changes one byte in each of two comparisons, so that the number of copies decides instead of the number of meshes. The code that shares the work is the engine's own. A review found that its portions write only to their own places.
+
+**Measured**, off/on/on/off at two places of the ride:
+
+| | off | on |
+|---|---|---|
+| place 1: longest frame | 12.4 / 11.5 ms | 8.2 / 8.3 ms |
+| place 2: longest frame | 13.4 / 11.9 ms | 8.3 / 8.5 ms |
+| place 1: frames of 8.3 ms or more | 2 / 10 | 0 / 0 |
+| place 2: frames of 8.3 ms or more | 4 / 6 | 0 / 1 |
+
+**Are the plants in the right places?** Three places, each entered four times (off, on, on, off), with the world stopped: the pictures with the fix differ from the game's no more than two of the game's own differ from each other
+(clouds, fog, a companion walking), and the plants stand in the same places in all twelve. One of the three shows mostly rock. 148 levels loaded in a stress run, none with a missing collision body.
+
+## 16. The sun and the moon, built anew ten times a second (`fix_sky_light.cpp`, since 2.4)
+
+**Cause.** The game's sky script gives the sun or the moon new values for its light shafts 9.4-9.8 times a second: scale, threshold and highest brightness (`28cb800`, `28cb8c0`, `28cb740`). They differ from the last ones by 0.01-0.05 %. The engine answers any
+difference in the same way: it takes the light out of the scene, builds it again and tests it against every object. That is 2.5-3.3 ms on the render thread each time.
+
+**Fix.** `CalmSkyLight` hands the light every value as before, but lets it be rebuilt only when a value is more than 1 % away from the one it was built with. One rebuild in 8-20 s is left. Any other reason to rebuild a light goes through and brings all values
+up to date.
+
+**Measured**, off/on/on/off on the same path:
+
+| | off | on |
+|---|---|---|
+| standing: render thread spikes per second | 8.6 / 8.4 | 0.0 / 0.0 |
+| standing: 1 % low | 136.5 / 134.4 fps | 138.0 / 138.1 fps |
+| flying: render thread spikes per second | 12.3 / 12.0 | 3.5 / 3.9 |
+| flying: frames of 8.3 ms or more | 64 / 62 | 68 / 82 |
+| flying: 1 % low | 95.4 / 96.5 fps | 93.3 / 91.7 fps |
+
+**The flight test alone shows no gain in frame time**, perhaps a small loss, perhaps noise: the PC was building other things at the time. The ride decided. In the first ride with this and the other fixes of that hour, the frames in which the render thread stood
+out from its neighbours by 1.8 ms or more went from 4,353 to 789. That ride had the first `LumenUpload` in it too, and none was made with only this one switched off, so its own share in the ride is not known.
+
+**Is the picture the same?** Dawn, noon, dusk, night and storm, world stopped, camera on the sun or the moon: exact values, values 1 % lower, exact values again. In all five the 1 % step differs from the exact picture no more than two exact pictures differ from each other
+(dawn 1.31 against 1.45, storm 0.66 against 0.69, of 255).
+
+**Open.** Around dawn 3.8 spikes a second are left with the fix on; they have other causes.
+
+## 17. Areas that leave, and fishing areas (`fix_areas.cpp`, `fix_fish.cpp`, `fix_collision.cpp`, since 2.4)
+
+**Cause.** When a map cell stays behind, the engine unregisters its parts a little per frame, but then ends all its actors in one frame (`2b84290`, called from `31df3da`). Ending an actor writes its state into the save's records; the actor that holds the navmesh
+takes all of its tiles out in one go. That gave long frames at the same places in every ride.
+
+**Fix.** `SpreadAreaUnload` ends one actor at a time and lets the engine look at the clock after each. The cell's navmesh tiles go first, 64 per call (this part needs `NavmeshSpread`). The engine has a switch for ending actors in portions, and that alone already removed most of these ticks
+in a ride. The fix does not use it, because of the saves. The same setting lets the engine look at the clock after every actor of an arriving cell instead of after ten.
+
+**The save guard.** With a cell half gone from one frame to the next, a save could find some of its records new and some old. The game does not collect actors of a leaving cell, so nothing would make up for it. Before a save begins, the fix therefore ends the rest
+of such a cell with the engine's own function. That is a state the game leaves cells in today. The hook that spreads the work is only installed if the guard is.
+
+**Measured** by place, separate rides of one night, 2.3 against the first build with several of the new fixes together:
+
+| second of the ride | 2.3 | with the fixes |
+|---|---|---|
+| 61.6 | 15.3 ms | not among the long frames |
+| 123.4 | 21.7 ms | under 11.6 ms |
+| 159.7 | 15.3 ms | 12.5 ms |
+| 181.0 | 17.2 ms | 12.0 ms |
+| 364.5 | 18.3 ms | not among the long frames |
+| 405, 409 | 16 ms | not among the long frames |
+
+**Checked.** Saves asked for on purpose while a cell was half gone: 12 with the first version and 4 with the second. Each time the guard completed the cell first, no actor was left over, and the save was identical to the one made the game's own way. At 5000 uu/s cells do not pile up: at most 4
+waiting instead of 3, 69 ms on average instead of 54, the longest 361 ms against 365.
+
+**Fishing areas.** Areas for fishing that were placed by hand have a loop of their own for their first fish (`5ffa420`), which `SpreadFish` did not cover until 2.3. It now makes one fish per frame. The longest step went from 7.6 and 9.3 ms to 1.9 and 2.1 ms (off/on/on/off).
+
+**What the reviews found.** No path to a wrong save. But fish could be made for an area that had already gone, and would never have been removed; a cell whose navmesh cannot be taken out could have hung the game or never left; and the guard skipped
+every half-gone cell while any actor was being ended. All three were changed. In the game an area then left with 50 fish still to come, and none was made afterwards.
+
+**Bodies of a leaving mesh.** `CollisionInSteps` already ended the collision bodies of a leaving wood in steps; now they are also deleted in those steps. Deleting them all together took 4.8 ms in a profile. The stress run (148 levels, none with a
+missing body) and the ride after it were clean. The review found that each body is deleted once. It did not check whether some engine code reads a body of a hidden mesh without testing for "empty".
+
+**Open.** One actor cannot be split. A spawner that takes its characters with it takes 3-4.5 ms. A leaving cell's records are written some frames later than in the unmodified game.
+
+## 18. Loading in steps (`fix_search_tree.cpp`, `fix_loading.cpp`, since 2.4)
+
+**`CollisionTreeInSteps`.** The physics makes its search tree anew all the time on another thread; one takes a second or more. Every change meanwhile goes into a queue. When the new tree is ready the whole queue is applied to it in one physics step (`1f40740`),
+and the game thread waits: 1,000-2,000 changes while an area loads. The fix applies at least 256 per step, in 40 steps at most. The old tree gets every change at once and stays in use until the new one is complete, so nothing is missing at any time.
+
+This fix was built once before and left out, because it showed no gain of its own. It was judged by total stutter at 5000 uu/s, where frames of 50-150 ms hid it. The frames it is for are 10-13 ms long and show at riding speed.
+
+**`LoadingInSteps`.** The game thread finishes what the loading threads have read, with 15 ms allowed per frame. What arrives at once is therefore finished at once. The fix allows 3 ms, for at most four frames in a row; if there is
+still work then, the game's own limit counts again. Loading screens, and limits the game raises because the ground under you is late, are not touched.
+
+**Measured** together, off/on/on/off over a stretch of the ride:
+
+| | off | on |
+|---|---|---|
+| longest frame | 14.0 / 13.1 ms | 11.7 / 10.7 ms |
+| frames of 10 ms or more | 16 / 11 | 4 / 5 |
+| frames of 12 ms or more | 6 / 2 | 0 / 0 |
+| 1 % low | 108.7 / 113.0 fps | 120.5 / 119.5 fps |
+| longest tree update | 6.70 / 5.51 ms | 2.36 / 2.71 ms |
+| longest finishing of loaded objects | 6.54 / 7.64 ms | 3.00 / 3.01 ms |
+
+A stress run with jumps, the menu and quitting while bodies wait: 148 of 148 levels complete, no crash. The review found nothing in either.
+
+**Open.** The two were not measured apart. A single object that takes long to finish can still go over the 3 ms.
+
+## 19. The first save, and the frame after a save (`fix_save_warmup.cpp`, `fix_quiet_free.cpp`, since 2.4)
+
+**`SaveWarmup`.** `SaveReuse` (10) has nothing kept at the first save after loading a game. The warm-up makes those bytes beforehand, between frames, about 1 ms per frame: 15,250 records in 130 frames in the test. It writes no file and changes nothing in the
+game's save object, and any save stops it. The save still compares each record with what was kept, byte for byte. With the kept bytes thrown away on purpose, the first save's frame was 37.6 and 37.8 ms without the warm-up and 24.3 ms with it (village).
+
+**`SaveQuietFinish`.** A quarter of a second after an autosave the game lets go of several copies of the save, about 59 MB each. The engine's allocator gives them back to Windows while it holds a lock that the main threads need. The fix makes that call on a thread
+of its own, with at most 64 blocks and 256 MB waiting. The allocator has already forgotten such a block, and its addresses stay taken in Windows until the call, so nobody can be given it twice.
+Longest frame in the half second after a save, median: village 11.6 -> 10.0 ms, town 13.6 -> 11.4 ms. **That is a gain of 1.6 and 2.2 ms, and it missed its own target of 9 ms.** It stays because the gain is above the 1.5 ms set as the least worth keeping. What is left there is
+at least partly the small metadata file, which the game writes on the game thread. We leave that alone: writing it later would lengthen the time in which a crash leaves a save without it.
+
+**Checked.** 49 saves in a village and a town, all compared in full, all identical. A review found no way to change a save's bytes, but a possible crash: if a save on another thread failed its check during a warm-up step, the kept records were dropped while in use. Fixed, together
+with running the warm-up only from the main loop and what happens when memory runs out.
+
+**Open.** After really loading a game, writing the records in the first save still took 18.9 and 20.2 ms, against about 4 ms in the test above. About 16 ms of that is put down to things used for the first time, which the warm-up does not prepare (the output buffer growing, new buffers, helper threads
+starting), and about 3 ms to records that had changed since. A change for this is thought out but not built. The first save after a second load, and quitting right after a save in a town, were not reached by the test.
+
+## 20. Two waits for memory and disk (`fix_shader_cache.cpp`, `KeepFrameMemory` in `fix_gpu.cpp`, since 2.4)
+
+**`ShaderCachePlain`, off by default.** This is the other half of section 4. Windows writes its shader cache back now and then in the middle of play, and a frame that needs a new pipeline at that moment waits. Windows keeps this file compressed (NTFS), and small writes to a compressed file are
+slow. With the setting on, the game's own cache file is unpacked once while the game starts, and Windows' request to compress it again, made whenever it opens the file, is not passed on.
+
+| four runs, off/on/on/off | off | on |
+|---|---|---|
+| write-backs during play | 194, 202, 230 ms | 39, 29, 23 ms |
+| longest wait of a test pipeline made meanwhile | 195 / 229 ms | 18-29 ms |
+
+The unpacking took 5.9 s, once; the file went from 1,582 to 1,614 MB on disk. The cache files of other programs were not touched. **It is off because it changes a property of a Windows file outside the game's folder**, and that should be your decision; we recommend it. Set back to 0,
+Windows compresses the file again at the next start. It does not change an ordinary ride, only the rare spike.
+
+**`KeepFrameMemory`.** The renderer's scratch memory grows by a block of 128 MB when a frame needs a little more, and the block is freed after 16 frames without use. In a 7-minute ride that happened 26 times. The engine reads the number of frames once at start-up (`3ea1b11`), so
+the fix puts 100,000 into that code when the game starts. (The first version set the engine's switch later and had no effect; the review found that.) With it the video memory grew by such a step once in the ride and never shrank by one. The cost: 175 MB more video memory at the highest point of the ride, 224 MB more at its end.
+
+**What it is for is not proven.** Now and then a ride has a single frame of 24-30 ms in which neither the game nor the render thread works: about one ride in three. In the last one seen, 27.4 ms, video memory grew by exactly 128 MB within the same second. But most of the 26 other steps in that ride made no long
+frame, and no profile has caught such a frame, so this may be chance. One ride with the setting has had no such frame. That proves nothing yet. Unlike `KeepMemoryPools` it does not give blocks back when video memory is short, and after a peak (a change of resolution, say) several may stay for many minutes.
+Set it to 0 if your card is at its limit.
+
+## What is left in the ride
+
+The 7-minute ride with the game's saves switched off, one ride each. The PC was partly busy with other work that night, so read the large differences and not the small ones:
+
+| | 2.3 | everything in 2.4 |
+|---|---|---|
+| longest frame | 25.0 ms | 12.6 ms |
+| frames of 16.7 ms or more | 4 | 0 |
+| frames of 12 ms or more | 33 | 2 |
+| frames of 10 ms or more | 180 | 13 |
+| frames of 8.3 ms or more | 683 | 104 |
+| 1 % low | 104.9 fps | 128.6 fps |
+| average | 175.6 fps | 179.4 fps |
+
+An earlier ride of the same night, without `SceneUploadThreads`, `KeepFrameMemory` and the deleting of bodies in steps, had the 27.4 ms frame of section 20.
+
+The longest frames left, by cause:
+
+* **Bodies of characters** in the town at the end: 10.5-12.6 ms. Making a character's animation with its first pose is one call of the engine.
+* **The physics step**: 11.4 ms at one place where an area has just left. The game thread waits for the physics. Another frame of 11.4 ms, near the end of the ride, was not looked into.
+* **An arriving area**: 11.2 and 10.9 ms at two places, making the bodies of one instanced mesh.
+* The profile made before the last fixes also has frames with several small causes at once (up to 10.3 ms), waits for occlusion queries or the graphics card (9.7 ms) and garbage collection (10.5 ms). Nothing was built for these.
+
 ## Tried and left out
 
 | what | result |
@@ -306,7 +568,7 @@ The save has no fast-travel point, no mount and no separate dungeon level; bosse
 | `r.Nanite.MaterialVisibility=1` ("12 % faster") | **scenery was missing.** Always compare pictures |
 | First pose of far-away NPCs later | 8-9 % less stutter at 5000 uu/s, nothing at riding speed; an earlier version showed the stiff reference pose for a frame |
 | Video memory freed on another thread | small gain, nothing left to do once `KeepMemoryPools` is on |
-| Spreading the physics search tree update (`CollisionTreeInSteps`) | no gain of its own once `CollisionInSteps` is on; removed |
+| Spreading the physics search tree update (`CollisionTreeInSteps`) | no gain of its own once `CollisionInSteps` is on; removed then. Back since 2.4, see [18](#18-loading-in-steps-fix_search_treecpp-fix_loadingcpp-since-24) |
 | Epic's `p.Chaos.EnableAsyncInitBody` | experimental, changes locking in about 50 places: too risky. Asynchronous body creation in one run: no gain, worst frame worse |
 | Streaming granularity 1/1/1, time slice 2, EndPlay 5 | no gain that could be told from noise |
 | Asynchronous navmesh queries for triggers | no gain |
@@ -317,6 +579,13 @@ The save has no fast-travel point, no mount and no separate dungeon level; bosse
 | Writing the game's own `StreamingWatchdog.log` on another thread | works (43 lines: 31.6 -> 0.5 ms on the game thread), but a slow line is rare: about 5 in 40 runs. Not worth a hook and a thread |
 | Writing byte arrays in blocks (the Oblivion fix's `SaveBytesBulk`) | this engine version already does it |
 | `s.AsyncLoadingTimeLimit` | leave it alone: the game raises it itself to keep you from falling through ground that is not loaded yet |
+| `SkipDrawWhileCompiling`: leave an object out while its shader compiles | no verdict: in the test it never left out a single draw, and without it only one wait was over 20 ms. Stays in the code, off, not in the settings file |
+| `AutosaveInMenus`: make a waiting save while the map or a menu is open | the game's own autosaves never happen there, and that such a save is always right is not proven. In a test the game refused a later request; probably a dialogue nearby, not shown for certain. It hides little: beside the opening map a save adds 7-29 ms. Stays in the code, off, not in the settings file |
+| The engine's own switches for removing areas in portions (EndPlay and initialisation granularity 1) | most of the ticks at leaving areas went away in one ride. Replaced by `SpreadAreaUnload`, which works in finer steps and completes a half-gone area before a save |
+| The tick of the graphics card, ten times a second | it is the sun's shadow being redrawn at each step of the sun (`SunShadowCache`). 0.5-0.65 ms on a frame of 5.8 ms; without the shadow cache every frame costs more than that. Not pursued |
+| The body of one character, split over frames | the longest part is one engine call that only the game thread may make; doing it later shows the stiff pose |
+| Making the bodies of an arriving mesh's list in parts (what is left at two places of the ride) | the mesh would exist for some frames with a half-filled list, which other engine code reads. Not built |
+| `LumenUpload`, first version: write whole meshes, but faster | no reliable gain, see [14](#14-lumens-table-lumenupload-and-lumenlistroom-in-fix_lumencpp-since-24) |
 
 ## Traps when measuring
 

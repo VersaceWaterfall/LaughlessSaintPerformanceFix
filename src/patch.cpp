@@ -93,7 +93,7 @@ void* Detour(uint8_t* fn, int len, void* hook)
 
 bool RedirectCall(uint8_t* call, void* hook)
 {
-    uint8_t* stub = *call == 0xE8 ? Near(14) : nullptr;
+    uint8_t* stub = *call == 0xE8 || *call == 0xE9 ? Near(14) : nullptr;
     if (!stub) return false;
     uint8_t code[14]; Jump(code, hook);
     const int32_t rel = static_cast<int32_t>(stub - (call + 5));

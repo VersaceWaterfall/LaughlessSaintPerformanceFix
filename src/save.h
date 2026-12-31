@@ -79,7 +79,15 @@ struct ParallelStats {  // of the last save; threads 0 = not used
     bool reuse; int64_t reused, made, lost, checked;  // SaveReuse: on in this save; records that got their kept bytes / were written anew / of those, not kept / kept ones checked
 };
 const ParallelStats& LastParallel();
-void DropKeptRecords();          // SaveReuse: frees what is kept. Only on the thread of a save, or when no save can use it any more.
+// SaveWarmup (fix_save_warmup.cpp): makes the bytes SaveReuse keeps, for a save object that was just loaded, `ms` at a time.
+// Game thread, between two frames. `save`: a UNarrativeSave that is alive.
+struct WarmState { void* save = nullptr; const void* cls = nullptr; void* prop = nullptr; int place = 0, turn = 0, made = 0, same = 0; const char* why = ""; };
+enum class WarmResult { later, more, done, stopped };
+WarmResult WarmRecords(void* save, double ms, WarmState& s);
+#ifdef LPF_SELFTEST
+bool WarmArchivesMatch(void* mem, void* proxy);  // the archives of the warm-up are in the state of a save's own
+#endif
+void DropKeptRecords();          // SaveReuse: frees what is kept. Only while holding g_active (SaveWarmup uses it outside a save).
 const void* RecordMapProperty(); // the game's description of the records map, once a save has shown it to be what save_reuse.h takes it for
 
 // The helper threads and their archives, for save_gather.cpp. 0 = the thread of the save itself. Only for the thread in g_active.

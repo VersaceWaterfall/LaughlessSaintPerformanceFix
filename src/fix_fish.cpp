@@ -6,6 +6,8 @@
 // the call "try to put a fish here" is replaced: it writes the place down and says "no fish". From the next frame on the places
 // are tried in the same order with the game's own function, for about half a millisecond a frame, until the wanted number is
 // reached. The same species, sizes, limits and number of fish, a moment later.
+// Fishing areas placed by hand (AFishSpawnZone) have a loop of their own for their first fish, 1-1.5 ms each. It runs with the
+// number of fish set to 1, once per frame, as often as there are fish to make: its own code with its own limits every time.
 // Fish that go: the list is copied and the game's own function gets it in small pieces. (The game expects such leftovers: a fish
 // without its water removes itself after 5 seconds.)
 //
@@ -128,6 +130,55 @@ LpfFishNear:
     .seh_endproc
 )");
 
+// ---- fishing areas: +2B8h profile (those areas already get their fish one by one), +368h first fish ----
+// An area that ends takes its fish out of the water, so nothing may be made for it afterwards: what waits is dropped in its EndPlay,
+// and only an area that is in play gets fish.
+using ZoneFn = void (*)(void* zone);
+ZoneFn g_zoneFill;
+void (*g_zoneEnd)(void* zone, int reason);
+bool InPlay(void* actor) { return (At<uint8_t>(actor, 0x5D) & 0x18) == 0x10; }  // begun, not ended
+struct Zone { Weak zone; int left; } g_zones[32];
+int g_numZones = 0;
+
+void HookZoneFill(void* zone)
+{
+    const int count = At<int32_t>(zone, 0x368);
+    if (!g_cfg.spreadFish || count < 2 || !InPlay(zone) || At<void*>(zone, 0x2B8) || GetCurrentThreadId() != g_gameThread
+        || TicksToMs(Now() - g_frameStart) > kLoadMs) return g_zoneFill(zone);
+    Weak me; g_make(&me, &zone);
+    for (int i = 0; i < g_numZones; ++i) if (Same(g_zones[i].zone, me)) { g_zones[i].left += count; return; }  // filled again before it was full
+    if (g_numZones == 32) return g_zoneFill(zone);
+#ifdef LPF_RIG
+    Log("[fish] a fishing area wants %d fish: spread", count);
+#endif
+    g_zones[g_numZones++] = {me, count};
+}
+void DropZone(const Weak& w)
+{
+    for (int i = g_numZones; i-- > 0;)
+        if (Same(g_zones[i].zone, w)) memmove(g_zones + i, g_zones + i + 1, sizeof(Zone) * static_cast<size_t>(--g_numZones - i));
+}
+void HookZoneEnd(void* zone, int reason)
+{
+    if (g_numZones && GetCurrentThreadId() == g_gameThread) { Weak me; g_make(&me, &zone); DropZone(me); }
+    g_zoneEnd(zone, reason);
+}
+void ZoneStep()  // one fish for the area that has waited longest
+{
+    const Weak first = g_zones[0].zone;
+    void* zone = g_get(&first);
+    if (zone && InPlay(zone)) {
+        int32_t& count = At<int32_t>(zone, 0x368);
+        const int32_t was = count;
+        count = 1;
+        g_zoneFill(zone);
+        count = was;
+        if (!g_numZones || !Same(g_zones[0].zone, first)) return;  // it ended while its fish was made
+        if (--g_zones[0].left > 0) return;
+    }
+    DropZone(first);
+}
+
 void HookRemove(void* sub, Fish* fish)  // the water goes; the caller deletes the record afterwards
 {
     if (g_cfg.spreadFish && fish->num > 0 && fish->num <= 8192 - g_numGone) {
@@ -169,6 +220,8 @@ void FishFrame()
             Weak some[4]; memcpy(some, g_gone + (g_numGone -= n), sizeof(Weak) * static_cast<size_t>(n));
             Fish piece = {some, n, 0, 0, 0};  // max 0: a list that is not to be freed
             g_remove(nullptr, &piece);
+        } else if (g_numZones) {
+            ZoneStep();
         } else if (g_numJobs) {
             int i = 0;  // the few fish around the player first
             while (i < g_numJobs && !g_jobs[i].aroundPlayer) ++i;
@@ -179,6 +232,15 @@ void FishFrame()
     } while (now + (now - before) < budget);  // one more of the same size still fits
 }
 }  // namespace
+
+#ifdef LPF_RIG
+void* FishZoneWaiting(int* left)  // for the test rig: the first fishing area that still waits for fish
+{
+    void* zone = g_numZones ? g_get(&g_zones[0].zone) : nullptr;
+    *left = zone ? g_zones[0].left : 0;
+    return zone;
+}
+#endif
 
 bool InstallFishFix()
 {
@@ -216,8 +278,19 @@ bool InstallFishFix()
     LpfFishTry = reinterpret_cast<TryFn>(one); g_find = reinterpret_cast<FindFn>(find); g_get = reinterpret_cast<GetFn>(get);
     g_make = reinterpret_cast<MakeFn>(make); g_remove = reinterpret_cast<RemoveFn>(remove);
     g_frameCounter = reinterpret_cast<const uint64_t*>(Rip(counter, 3, 7));
-    // Each of the three works without the others, and nothing is ever waiting without the frame callback.
-    return AddFrameCallback(FishFrame) && RedirectCall(fill, reinterpret_cast<void*>(&LpfFishFill))
+    // A fishing area's first fish: mov [rsp+20h],rbx; push rbp (6 bytes); in play? held back? has a profile? then the two loops up to +368h.
+    uint8_t* zone = FindCode("fishing area: first fish", 0x5FFA420, "48 89 5C 24 20 55 48 81 EC 80 01 00 00 33 ED 48 8B D9 80 B9 68 01 00 00 03 89 AC 24 90 01 00 00 0F 85 ?? ?? ?? ?? "
+                              "40 38 A9 6D 03 00 00 0F 85 ?? ?? ?? ?? 48 8B 81 B8 02 00 00 48 85 C0");
+    uint8_t* zoneLoop = FindCode("fishing area: loop", 0x5FFA5CF, "48 8D 4C 24 28 E8 ?? ?? ?? ?? 8B 8B 68 03 00 00 FF C7 3B F9 7C BF 85 C9");
+    // Its EndPlay: push rsi; push r15; sub rsp,48h (8 bytes); later its list of fish at +380h is emptied and they are removed.
+    uint8_t* zoneEnd = FindCode("fishing area: end", 0x5FEBF10, "40 56 41 57 48 83 EC 48 48 89 5C 24 68 44 8B FA 48 89 7C 24 40 48 8B F1 4C 89 64 24 38 E8 ?? ?? ?? ?? 48 8D 96 C8 03 00 00 "
+                                 "48 8B C8 48 8B F8 E8 ?? ?? ?? ?? 48 85 C0 74 0F 48 8B 96 C8 03 00 00 48 8B CF E8 ?? ?? ?? ?? 45 33 E4 4C 89 74 24 30 4C 89 A6 C8 03 00 00 4C 8D 8E 80 03 00 00");
+    // Each of the four works without the others, and nothing is ever waiting without the frame callback.
+    if (!AddFrameCallback(FishFrame)) return false;
+    if (zone && zoneLoop && zoneEnd) g_zoneEnd = reinterpret_cast<void (*)(void*, int)>(Detour(zoneEnd, 8, reinterpret_cast<void*>(&HookZoneEnd)));
+    if (g_zoneEnd) g_zoneFill = reinterpret_cast<ZoneFn>(Detour(zone, 6, reinterpret_cast<void*>(&HookZoneFill)));
+    if (!g_zoneFill) Log("[fish] fishing areas are not spread");
+    return RedirectCall(fill, reinterpret_cast<void*>(&LpfFishFill))
         && RedirectCall(close, reinterpret_cast<void*>(&LpfFishNear)) && RedirectCall(gone, reinterpret_cast<void*>(&HookRemove));
 }
 }  // namespace lpf

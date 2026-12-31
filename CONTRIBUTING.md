@@ -7,7 +7,7 @@
 3. Copy `LaughlessPerfFix.log` **before you start the game again** (each start overwrites it).
 4. [Open an issue](../../issues/new/choose) with the log, your PC and your graphics settings.
 
-A fair before/after: same place, same settings, all fixes on and then all at 0 in the ini (leave `StreamingCrashGuard=1`: it only stops a crash). They can be switched while the game runs, except `KeepPipelines`.
+A fair before/after: same place, same settings, all fixes on and then all at 0 in the ini (leave `StreamingCrashGuard=1`: it only stops a crash). They can be switched while the game runs, except `KeepPipelines`, `KeepFrameMemory` and `ShaderCachePlain` (read when the game starts).
 
 ## With code
 
@@ -27,6 +27,7 @@ You need [Zig](https://ziglang.org/) 0.17 (0.17.1 was used) and a POSIX shell.
       tests/selftest.exe "path/to/The_Holy_Fool-Win64-Shipping.exe" MySave.sav my.marks
 
 * **Offline, no game needed at all:** `tests/reuse_test.exe` changes every byte of a save record in turn and checks that `SaveReuse` notices.
+* **Offline, `ShaderCachePlain`:** `tests/shadercache_test.exe <empty folder on an NTFS drive>`, also made by `build.sh`, works on a file of its own in that folder and never touches the real shader cache.
 
 * **In the game:** the rig in [`tests/rig`](tests/rig/HOWTO.md) flies fixed routes through a copy of the game, records every frame and can profile single hitches.
 

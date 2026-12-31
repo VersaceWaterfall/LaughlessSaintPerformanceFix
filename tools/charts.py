@@ -1,6 +1,7 @@
 """charts.py - the pictures in the README, drawn from rig runs (tests/rig). Needs numpy and Pillow only.
 
   charts.py frametimes OUT.png SECTION "TITLE" "SUBTITLE" OFF_RUN ON_RUN     every frame of one run each, same scale, one above the other
+                                                                             (two more arguments name the two runs, if they are not "off" and "on")
   charts.py bars OUT.png "TITLE" "SUBTITLE" UNIT "LABEL=VALUE" ...            a few values of one kind, as horizontal bars
   charts.py hero OUT.jpg PICTURE "LINE 1" "LINE 2" ...                        a screenshot with the headline numbers on it
                                                                              (a line "A -> B | WHAT | +N %" becomes one row, a line "~ ..." small print)
@@ -64,8 +65,8 @@ class Canvas:
         self.im.resize((self.w, self.h), Image.LANCZOS).save(path, optimize=True)
         print(path, os.path.getsize(path) // 1024, 'KB')
 
-def frametimes(out, section, title, subtitle, off_run, on_run):
-    runs = [('The game as it is', OFF, load(off_run, section)), ('With the fix', ON, load(on_run, section))]
+def frametimes(out, section, title, subtitle, off_run, on_run, names=('The game as it is', 'With the fix')):
+    runs = [(names[0], OFF, load(off_run, section)), (names[1], ON, load(on_run, section))]
     W, H, L, R_, top, gap, ph = 1600, 900, 76, 40, 168, 84, 280
     c = Canvas(W, H)
     c.text(L, 30, title, 30, INK, 'semibold'); c.text(L, 76, subtitle, 16, INK2)
@@ -193,7 +194,7 @@ def same(out, title, subtitle, groups):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if a[0] == 'frametimes': frametimes(a[1], a[2], a[3], a[4], a[5], a[6])
+    if a[0] == 'frametimes': frametimes(a[1], a[2], a[3], a[4], a[5], a[6], *([a[7:9]] if len(a) >= 9 else []))
     elif a[0] == 'bars': bars(a[1], a[2], a[3], a[4], a[5:])
     elif a[0] == 'hero': hero(a[1], a[2].split('@')[0], a[3:], a[2].split('@')[1] if '@' in a[2] else None)  # PICTURE@left,top,right,bottom as shares of it
     elif a[0] == 'png': picture(raw(a[2])).save(a[1]); print(a[1])
